@@ -2,6 +2,13 @@
 
 [简体中文](../zh/development-log.md) · [Development guide](./development.md)
 
+## 2026-12-01 — Windows task paths and drive-letter casing
+
+- Fix the path comparison reported in issue #1. Compare only the drive letter without regard to case on Windows and use the same rule for in-memory repository and storage locks. Retry uses the saved Git common directory to derive the original managed worktree location. The host continues to verify directory redirection, source boundaries and Git ownership.
+- Review both languages for preparation, worktree ownership, recovery, artifact preview and merge. Update the recovery guides and changelogs. The existing protocol and stored task record format support the fix. [Recovery guide](./execution-recovery.md)
+- Add cross-platform path comparison tests and include a temporary Git repository regression in the existing Windows CI job. It covers first preparation, retry of a legacy intent, worktree reuse, file previews, commit, integration and cleanup. The redirection test covers a symlink or Windows junction leading into the source repository.
+- On Ubuntu 20.04.6 x64 and Node.js 24.22.3, `npm run check` passed 22 environment tests, 7 tool tests and 350 local tests with two Windows-only skips. `npm test` passed all three extension-host tests on VS Code 1.100.0. `npm run package` produced `release/dual-mind-0.0.9-issue-1.vsix` with a verified manifest and bundled tools. The native Windows CI run is pending.
+
 ## 2026-12-01 — Local 0.0.9 preparation
 
 - Set the manifest and both lockfile version fields to 0.0.9. Check current version labels, version indexes, changelogs, and installation and packaging instructions in both languages. [Version notes](./release-notes-0.0.9.md)

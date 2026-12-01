@@ -11,6 +11,7 @@ import {
 } from '../shared/editor';
 import { OperationError } from '../shared/errors';
 import { artifactHash, artifactPath, validCommit } from './artifactFiles';
+import { sameLocalPath } from './pathIdentity';
 import type { GitProcess } from './process';
 
 interface TreeFile {
@@ -102,7 +103,10 @@ async function workingFile(directory: string, name: string): Promise<WorkFile | 
     throw new OperationError('artifactChanged');
   });
   try {
-    if (statKey(await handle.stat()) !== fingerprint || (await realpath(filename)) !== filename) {
+    if (
+      statKey(await handle.stat()) !== fingerprint ||
+      !sameLocalPath(await realpath(filename), filename)
+    ) {
       throw new OperationError('artifactChanged');
     }
     const bytes = Buffer.alloc(stat.size);

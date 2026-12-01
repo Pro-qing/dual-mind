@@ -340,7 +340,13 @@ test('preserves unrelated directories and refuses redirected task storage before
   );
   const original = await h.run('status', '--porcelain=v1');
   await assert.rejects(redirected.prepare(await h.task()), { code: 'invalidPath' });
+  const insideSource = new TaskWorkspaces(
+    { ...h.ports, storageRoot: () => join(h.repo, 'task-storage') },
+    h.git,
+  );
+  await assert.rejects(insideSource.prepare(await h.task()), { code: 'workspaceUnsupported' });
   assert.equal(await h.run('status', '--porcelain=v1'), original);
+  assert.equal((await h.run('worktree', 'list', '--porcelain')).split('worktree ').length - 1, 1);
 });
 
 test('persists intent before Git creation, retries untouched intent and preserves partial resources', async (t) => {

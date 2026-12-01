@@ -7,6 +7,7 @@ import { OperationError, errorText } from '../shared/errors';
 import { validatePlan, validateReview, type AgentPhase } from './contracts';
 import { randomUUID } from 'node:crypto';
 import { GitTaskError } from '../git/process';
+import { sameLocalPath } from '../git/pathIdentity';
 import { StoreError } from '../core/store';
 import type { Action } from '../shared/model';
 import {
@@ -1224,7 +1225,7 @@ export async function directory(this: ExecutionRuntime, runId: string) {
     throw new OperationError('directoryUnavailable');
   }
   const prepared = await this.workspaces.binding(run.taskId, run.git);
-  if (prepared.directory !== run.directory) {
+  if (!sameLocalPath(prepared.directory, run.directory)) {
     throw new OperationError('workspaceChanged');
   }
   return prepared.directory;

@@ -2,6 +2,10 @@
 
 [简体中文](./CHANGELOG.zh.md) · [Project home](./README.md)
 
+## Unreleased
+
+- Fix Windows task preparation and artifact review when the same absolute path uses different drive-letter casing. Retrying reuses the task's original worktree and branch. See issue #1 and the [recovery guide](./docs/en/execution-recovery.md).
+
 ## 0.0.9 — Editor integration (2026-12-01)
 
 - Attach a redacted selection or file buffer to task requirements and chat. Saved snapshots are reused on queue, retry and recovery.

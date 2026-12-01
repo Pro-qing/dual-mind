@@ -11,6 +11,7 @@ import type {
   TaskArtifactStatus,
 } from '../shared/artifacts';
 import { GitProcess } from './process';
+import { localPathKey, sameLocalPath } from './pathIdentity';
 import { serialized } from './taskWorkspaces';
 import { collectTaskFileDiffs } from './taskFileDiffs';
 import {
@@ -170,9 +171,12 @@ export class TaskArtifacts {
   ): Promise<T> {
     identity(taskId);
     const source = await this.ports.source();
-    return serialized(`repository:${source.commonDir}`, async () => {
+    return serialized(`repository:${localPathKey(source.commonDir)}`, async () => {
       const record = await this.ports.registered(taskId);
-      if (record.commonDir !== source.commonDir || record.repository !== source.repository) {
+      if (
+        !sameLocalPath(record.commonDir, source.commonDir) ||
+        !sameLocalPath(record.repository, source.repository)
+      ) {
         throw new OperationError('artifactChanged');
       }
       return action(record);
@@ -212,7 +216,7 @@ export class TaskArtifacts {
     if (
       !info.isDirectory() ||
       info.isSymbolicLink() ||
-      (await realpath(record.directory)) !== record.directory
+      !sameLocalPath(await realpath(record.directory), record.directory)
     ) {
       throw new OperationError('artifactUnsafe');
     }
@@ -220,12 +224,12 @@ export class TaskArtifacts {
     const common = (
       await this.git.checked(['rev-parse', '--git-common-dir'], record.directory)
     ).trim();
-    const entry = (await this.registrations(record.repository)).find(
-      (e) => path.resolve(e.directory) === record.directory,
+    const entry = (await this.registrations(record.repository)).find((entry) =>
+      sameLocalPath(path.resolve(entry.directory), record.directory),
     );
     if (
-      path.resolve(top) !== record.directory ||
-      (await realpath(path.resolve(record.directory, common))) !== record.commonDir ||
+      !sameLocalPath(path.resolve(top), record.directory) ||
+      !sameLocalPath(await realpath(path.resolve(record.directory, common)), record.commonDir) ||
       !entry ||
       (!allowDetached && entry.branch !== `refs/heads/${record.branch}`)
     ) {
@@ -532,7 +536,7 @@ export class TaskArtifacts {
     identity(merge.operationId);
     branchName(merge.targetBranch);
     if (
-      merge.directory !== expected ||
+      !sameLocalPath(merge.directory, expected) ||
       !validCommit(merge.sourceHead) ||
       !validCommit(merge.targetHead)
     ) {
@@ -544,11 +548,14 @@ export class TaskArtifacts {
       }
       throw new OperationError('artifactChanged');
     }
-    if ((await realpath(expected)) !== expected || (await lstat(expected)).isSymbolicLink()) {
+    if (
+      !sameLocalPath(await realpath(expected), expected) ||
+      (await lstat(expected)).isSymbolicLink()
+    ) {
       throw new OperationError('artifactUnsafe');
     }
-    const registered = (await this.registrations(record.repository)).find(
-      (e) => path.resolve(e.directory) === expected,
+    const registered = (await this.registrations(record.repository)).find((entry) =>
+      sameLocalPath(path.resolve(entry.directory), expected),
     );
     if (!registered || registered.branch !== `refs/heads/${merge.targetBranch}`) {
       throw new OperationError('artifactChanged');
@@ -610,7 +617,7 @@ export class TaskArtifacts {
         }
         const registrations = await this.registrations(record.repository);
         const occupied = registrations.find((e) => e.branch === `refs/heads/${targetBranch}`);
-        if (occupied && path.resolve(occupied.directory) !== record.repository) {
+        if (occupied && !sameLocalPath(path.resolve(occupied.directory), record.repository)) {
           throw new OperationError('artifactBranchOccupied', undefined, occupied.directory);
         }
         const source = await this.ports.source();
@@ -642,8 +649,9 @@ export class TaskArtifacts {
       }
       const merge = entry.merge!;
       if (merge.temporary && !(await exists(merge.directory))) {
-        await mkdir(path.dirname(merge.directory), { recursive: true });
-        if ((await realpath(path.dirname(merge.directory))) !== path.dirname(merge.directory)) {
+        const parentDirectory = path.dirname(merge.directory);
+        await mkdir(parentDirectory, { recursive: true });
+        if (!sameLocalPath(await realpath(parentDirectory), parentDirectory)) {
           throw new OperationError('artifactUnsafe');
         }
         await this.git.checked(
@@ -964,8 +972,8 @@ export class TaskArtifacts {
             }
           }
         }
-        const registration = (await this.registrations(record.repository)).find(
-          (e) => path.resolve(e.directory) === record.directory,
+        const registration = (await this.registrations(record.repository)).find((entry) =>
+          sameLocalPath(path.resolve(entry.directory), record.directory),
         );
         const actualBranch = current.missing
           ? registration?.branch?.replace(/^refs\/heads\//, '')
@@ -1001,7 +1009,10 @@ export class TaskArtifacts {
         }
         snapshot = saved;
       }
-      if (snapshot.repository !== record.repository || snapshot.commonDir !== record.commonDir) {
+      if (
+        !sameLocalPath(snapshot.repository, record.repository) ||
+        !sameLocalPath(snapshot.commonDir, record.commonDir)
+      ) {
         throw new OperationError('artifactStorage');
       }
       await this.anchor(record.repository, snapshot.headRef, snapshot.head);
@@ -1093,8 +1104,8 @@ export class TaskArtifacts {
         await this.save(entry, snapshot);
       }
       await this.verifySaved(snapshot);
-      const registered = (await this.registrations(record.repository)).some(
-        (e) => path.resolve(e.directory) === record.directory,
+      const registered = (await this.registrations(record.repository)).some((entry) =>
+        sameLocalPath(path.resolve(entry.directory), record.directory),
       );
       if (registered) {
         if (await exists(record.directory)) {
@@ -1116,7 +1127,7 @@ export class TaskArtifacts {
         if (
           !entry.cleanup.residual ||
           !['sha1', 'sha256'].includes(entry.cleanup.algorithm ?? '') ||
-          (await realpath(record.directory)) !== record.directory
+          !sameLocalPath(await realpath(record.directory), record.directory)
         ) {
           throw new OperationError('artifactUnsafe');
         }
@@ -1138,7 +1149,9 @@ export class TaskArtifacts {
   async saved(): Promise<SavedArtifact[]> {
     const source = await this.ports.source();
     return this.data().saved.filter(
-      (s) => s.repository === source.repository && s.commonDir === source.commonDir,
+      (snapshot) =>
+        sameLocalPath(snapshot.repository, source.repository) &&
+        sameLocalPath(snapshot.commonDir, source.commonDir),
     );
   }
   async savedArtifact(id: string): Promise<SavedArtifact> {
@@ -1156,7 +1169,7 @@ export class TaskArtifacts {
     identity(taskId);
     const snapshot = await this.savedArtifact(snapshotId);
     const source = await this.ports.source();
-    await serialized(`repository:${source.commonDir}`, async () => {
+    await serialized(`repository:${localPathKey(source.commonDir)}`, async () => {
       const entry = this.entry(taskId);
       if (entry.restore) {
         if (entry.restore.operationId !== operationId || entry.restore.snapshotId !== snapshotId) {
@@ -1173,7 +1186,7 @@ export class TaskArtifacts {
     return this.locked(taskId, async (registered) => {
       this.managed(registered);
       if (
-        registered.directory !== record.directory ||
+        !sameLocalPath(registered.directory, record.directory) ||
         registered.snapshotId !== snapshot.id ||
         registered.baseCommit !== snapshot.head
       ) {

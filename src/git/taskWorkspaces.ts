@@ -14,6 +14,7 @@ import * as path from 'node:path';
 import type { GitStrategy, RepositoryInfo } from '../shared/model';
 import type { StateStorage } from '../core/store';
 import { GitProcess, GitTaskError } from './process';
+import { localPathKey, sameLocalPath } from './pathIdentity';
 import { taskFileLimit } from '../shared/editor';
 
 export const taskGitStorageKey = 'dualMind.git.workspaces.v1';
@@ -31,6 +32,8 @@ interface Ports {
   trusted(): boolean;
   taskExists(taskId: string): Promise<boolean>;
 }
+type RepositoryPaths = Pick<TaskGitWorkspace, 'repository' | 'commonDir'>;
+type TaskSource = RepositoryPaths & { storage: string };
 export interface TaskReader {
   commandDirectory(relativePath: string): Promise<string>;
   listFiles(): Promise<string[]>;
@@ -94,6 +97,28 @@ function within(parent: string, child: string): boolean {
   );
 }
 
+function sameRepository(left: RepositoryPaths, right: RepositoryPaths): boolean {
+  return (
+    sameLocalPath(left.repository, right.repository) &&
+    sameLocalPath(left.commonDir, right.commonDir)
+  );
+}
+
+function managedDirectory(storage: string, recordedCommonDir: string, taskId: string): string {
+  return path.join(
+    storage,
+    'task-worktrees',
+    createHash('sha256').update(recordedCommonDir).digest('hex').slice(0, 16),
+    taskId,
+  );
+}
+
+function boundDirectory(source: TaskSource, record: TaskGitWorkspace): string {
+  return (record.strategy?.mode ?? 'managed') === 'managed'
+    ? managedDirectory(source.storage, record.commonDir, record.taskId)
+    : source.repository;
+}
+
 /** Lazy host foundation. Nothing runs until prepare()/files() is explicitly called by the host. */
 export class TaskWorkspaces {
   readonly artifacts: TaskArtifacts;
@@ -120,29 +145,17 @@ export class TaskWorkspaces {
   async registered(taskId: string): Promise<TaskGitWorkspace> {
     const source = await this.source(taskId);
     const record = this.registry().entries.find((entry) => entry.taskId === taskId);
-    const directory =
-      record && (record.strategy?.mode ?? 'managed') === 'managed'
-        ? path.join(
-            source.storage,
-            'task-worktrees',
-            createHash('sha256').update(source.commonDir).digest('hex').slice(0, 16),
-            taskId,
-          )
-        : source.repository;
     if (
       !record ||
       record.phase !== 'ready' ||
-      record.repository !== source.repository ||
-      record.commonDir !== source.commonDir ||
-      record.directory !== directory
+      !sameRepository(record, source) ||
+      !sameLocalPath(record.directory, boundDirectory(source, record))
     ) {
       throw new OperationError('workspaceChanged');
     }
     return structuredClone(record);
   }
-  private async source(
-    taskId?: string,
-  ): Promise<{ repository: string; commonDir: string; storage: string }> {
+  private async source(taskId?: string): Promise<TaskSource> {
     if (!this.ports.trusted()) {
       fail('workspaceUntrusted', 'Trust this workspace before preparing development files.');
     }
@@ -167,7 +180,7 @@ export class TaskWorkspaces {
       );
     }
     const repository = await realpath(top.stdout.trim());
-    if (folder !== repository) {
+    if (!sameLocalPath(folder, repository)) {
       fail('workspaceUnsupported', 'Open the Git repository root as the workspace folder.');
     }
     const commonDir = await realpath(
@@ -225,7 +238,7 @@ export class TaskWorkspaces {
           ? !validManagedBranch(entry)
           : entry.branchNaming !== undefined ||
             !entry.branch ||
-            entry.directory !== entry.repository) ||
+            !sameLocalPath(entry.directory, entry.repository)) ||
         (entry.lifecycle !== undefined && entry.lifecycle !== 'cleaned') ||
         (entry.snapshotId !== undefined && !uuid.test(entry.snapshotId)) ||
         !['preparing', 'ready'].includes(entry.phase)
@@ -256,7 +269,7 @@ export class TaskWorkspaces {
     if (
       !(await exists(directory)) ||
       (await lstat(directory)).isSymbolicLink() ||
-      (await realpath(directory)) !== directory
+      !sameLocalPath(await realpath(directory), directory)
     ) {
       fail(
         'workspaceChanged',
@@ -270,8 +283,11 @@ export class TaskWorkspaces {
       top.code ||
       common.code ||
       branch.code ||
-      path.resolve(top.stdout.trim()) !== directory ||
-      (await realpath(path.resolve(directory, common.stdout.trim()))) !== record.commonDir ||
+      !sameLocalPath(path.resolve(top.stdout.trim()), directory) ||
+      !sameLocalPath(
+        await realpath(path.resolve(directory, common.stdout.trim())),
+        record.commonDir,
+      ) ||
       branch.stdout.trim() !== record.branch
     ) {
       fail('workspaceChanged', `Task Git ownership changed at ${directory}; inspect it manually.`);
@@ -304,7 +320,9 @@ export class TaskWorkspaces {
           block
             .split('\n')
             .some(
-              (line) => line.startsWith('worktree ') && path.resolve(line.slice(9)) === directory,
+              (line) =>
+                line.startsWith('worktree ') &&
+                sameLocalPath(path.resolve(line.slice(9)), directory),
             ) && block.split('\n').includes(`branch refs/heads/${record.branch}`),
       )
     ) {
@@ -376,9 +394,9 @@ export class TaskWorkspaces {
       !registered ||
       record.taskId !== taskId ||
       record.phase !== 'ready' ||
-      record.repository !== source.repository ||
-      record.commonDir !== source.commonDir ||
-      record.directory !== registered.directory ||
+      !sameRepository(record, source) ||
+      !sameRepository(registered, source) ||
+      !sameLocalPath(record.directory, registered.directory) ||
       record.branch !== registered.branch ||
       JSON.stringify(record.branchNaming) !== JSON.stringify(registered.branchNaming) ||
       JSON.stringify(record.strategy ?? { mode: 'managed' }) !==
@@ -386,16 +404,7 @@ export class TaskWorkspaces {
     ) {
       fail('workspaceChanged', 'Task directory binding is unavailable or changed.');
     }
-    const directory =
-      (record.strategy?.mode ?? 'managed') === 'managed'
-        ? path.join(
-            source.storage,
-            'task-worktrees',
-            createHash('sha256').update(source.commonDir).digest('hex').slice(0, 16),
-            taskId,
-          )
-        : source.repository;
-    if (record.directory !== directory) {
+    if (!sameLocalPath(record.directory, boundDirectory(source, registered))) {
       fail('workspaceChanged', 'Task directory changed.');
     }
     await this.verify(record);
@@ -404,15 +413,13 @@ export class TaskWorkspaces {
   private async prepareDirect(
     taskId: string,
     strategy: GitStrategy,
-    source: { repository: string; commonDir: string },
+    source: RepositoryPaths,
   ): Promise<TaskGitWorkspace> {
     const repository = source.repository;
     const previous = this.registry().entries.find((entry) => entry.taskId === taskId);
     if (
       previous &&
-      (previous.repository !== repository ||
-        previous.commonDir !== source.commonDir ||
-        previous.directory !== repository)
+      (!sameRepository(previous, source) || !sameLocalPath(previous.directory, repository))
     ) {
       fail(
         'workspaceConflict',
@@ -479,7 +486,9 @@ export class TaskWorkspaces {
           !block
             .split('\n')
             .some(
-              (line) => line.startsWith('worktree ') && path.resolve(line.slice(9)) === repository,
+              (line) =>
+                line.startsWith('worktree ') &&
+                sameLocalPath(path.resolve(line.slice(9)), repository),
             ),
       );
     if (occupied) {
@@ -524,8 +533,8 @@ export class TaskWorkspaces {
     snapshot?: SavedArtifact,
   ): Promise<TaskGitWorkspace> {
     const source = await this.source(taskId);
-    return serialized(`repository:${source.commonDir}`, () =>
-      serialized(`registry:${source.storage}`, async () => {
+    return serialized(`repository:${localPathKey(source.commonDir)}`, () =>
+      serialized(`registry:${localPathKey(source.storage)}`, async () => {
         // Recheck task/trust after waiting, before any filesystem or Git mutation.
         if (!this.ports.trusted() || !(await this.ports.taskExists(taskId))) {
           fail('accessDenied', 'Task or workspace access changed while preparing.');
@@ -543,24 +552,19 @@ export class TaskWorkspaces {
         if (selected.mode !== 'managed') {
           return this.prepareDirect(taskId, selected, source);
         }
-        const directory = path.join(
-          source.storage,
-          'task-worktrees',
-          createHash('sha256').update(source.commonDir).digest('hex').slice(0, 16),
-          taskId,
-        );
         let record = this.registry().entries.find((entry) => entry.taskId === taskId);
         if (
           record &&
-          (record.repository !== source.repository ||
-            record.commonDir !== source.commonDir ||
-            record.directory !== directory)
+          (!sameRepository(record, source) ||
+            !sameLocalPath(record.directory, boundDirectory(source, record)))
         ) {
           fail(
             'workspaceConflict',
             `The task is already bound to ${record.directory}; it cannot be rebound automatically.`,
           );
         }
+        const directory =
+          record?.directory ?? managedDirectory(source.storage, source.commonDir, taskId);
         if (snapshot && record && record.snapshotId !== snapshot.id) {
           throw new OperationError('artifactChanged');
         }
@@ -618,8 +622,7 @@ export class TaskWorkspaces {
         }
         if (
           snapshot &&
-          (snapshot.repository !== source.repository ||
-            snapshot.commonDir !== source.commonDir ||
+          (!sameRepository(snapshot, source) ||
             snapshot.headRef !== `refs/dualmind/snapshots/${snapshot.id}/head`)
         ) {
           throw new OperationError('artifactChanged');
@@ -713,11 +716,10 @@ export class TaskWorkspaces {
             `Preparation left branch ${record.branch} without its directory ${directory}; inspect it manually.`,
           );
         }
-        await ensureDirectory(path.dirname(directory));
-        if (
-          (await realpath(path.dirname(directory))) !== path.dirname(directory) ||
-          within(source.repository, await realpath(path.dirname(directory)))
-        ) {
+        const parentDirectory = path.dirname(directory);
+        await ensureDirectory(parentDirectory);
+        const realParent = await realpath(parentDirectory);
+        if (!sameLocalPath(realParent, parentDirectory) || within(source.repository, realParent)) {
           fail(
             'invalidPath',
             'Task storage contains a symbolic link or redirects into the source repository.',
@@ -774,7 +776,7 @@ export class TaskWorkspaces {
         !(await this.ports.taskExists(taskId)) ||
         folders.length !== 1 ||
         !folders[0] ||
-        (await realpath(folders[0])) !== record.repository ||
+        !sameLocalPath(await realpath(folders[0]), record.repository) ||
         JSON.stringify(this.registry().entries.find((entry) => entry.taskId === taskId)) !==
           registration
       ) {
