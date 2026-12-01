@@ -1,5 +1,10 @@
 import { failureCount, toolFault, fatalToolFault } from './toolOutcomes';
-import type { ToolOutcome } from '../shared/toolOutcome';
+import {
+  reviewCorrectionLimit,
+  type ToolBudget,
+  type ToolOutcome,
+  type ToolPause,
+} from '../shared/toolOutcome';
 import type { ToolCall } from '../providers/inference';
 import { inferenceBytes } from '../providers/inference';
 import { type RecoveryOperation } from './recovery';
@@ -105,6 +110,9 @@ export function clearToolPause(this: ExecutionRuntime, a: Active) {
   if (budget) {
     budget.corrections = 0;
     budget.failures = {};
+    if (pause.reason === 'reviewCorrectionExhausted') {
+      budget.reviewCorrections = 0;
+    }
   }
   a.recovery.corrections = 0;
   delete a.summary.toolPause;
@@ -123,14 +131,14 @@ export async function pauseForTools(
   phase: AgentPhase,
   budgetKey: string,
   operation: RecoveryOperation,
-  reason: 'repeatedToolFailure' | 'toolBatchRejected' | 'reviewCorrectionExhausted',
+  reason: ToolPause['reason'],
 ) {
   a.summary.toolPause = {
     reason,
     budgetKey,
     tool: operation.name,
     operationId: operation.id,
-    count: reason === 'reviewCorrectionExhausted' ? 2 : 3,
+    count: reason === 'reviewCorrectionExhausted' ? reviewCorrectionLimit : 3,
   };
   a.summary.fault = { code: reason };
   a.summary.error = errorText('en', a.summary.fault);
@@ -138,6 +146,10 @@ export async function pauseForTools(
   await this.persist(a);
   await this.emit(a, 'error', a.summary.error, a.recovery.agent, undefined, a.summary.fault);
   await this.boundary(a, phase);
+}
+function countReviewFailure(budget: ToolBudget) {
+  budget.reviewCorrections = Math.min(reviewCorrectionLimit, (budget.reviewCorrections ?? 0) + 1);
+  return budget.reviewCorrections;
 }
 export async function toolResult(
   this: ExecutionRuntime,
@@ -212,7 +224,7 @@ export async function agent(
     return a.recovery.accepted.value;
   }
   const budgetKey = `${a.summary.round}:${a.summary.plan?.version ?? 0}:${phase}:${phase === 'answering' ? a.handling.join(',') : ''}`;
-  const budget: import('../shared/toolOutcome').ToolBudget = (a.recovery.budgets[budgetKey] ??= {
+  const budget: ToolBudget = (a.recovery.budgets[budgetKey] ??= {
     turn: 0,
     corrections: 0,
   });
@@ -402,21 +414,25 @@ export async function agent(
       if (phase !== 'reviewer') {
         throw new OperationError('completionMissing');
       }
-      budget.corrections = Math.min(2, budget.corrections + 1);
-      a.recovery.corrections = budget.corrections;
+      const fault = { code: 'completionMissing' } as const;
+      const operation = {
+        ...this.newOperation(a, 'tool', 'submit_review'),
+        requestId,
+        status: 'failed' as const,
+        result: { fault },
+      };
+      await this.operation(a, operation);
+      await this.emit(a, 'error', errorText('en', fault), agent, requestId, fault);
       history.push({
         role: 'user',
         content:
-          'Your structured review was not submitted. Return submit_review with the required fields. If and only if the whole task is complete, use pass + finish with confidence at least 0.8, then emit TASK_COMPLETE on its own line.',
+          'Your response did not call submit_review. Use submit_review to submit the structured review. Use pass + finish with confidence at least 0.8 and omit nextPlan when the whole task is complete. Use continue with a complete nextPlan when work remains.',
       });
-      if (budget.corrections >= 2) {
-        const invalidReview = this.newOperation(a, 'tool', 'submit_review');
-        await this.operation(a, {
-          ...invalidReview,
-          status: 'failed',
-          result: { fault: { code: 'reviewCorrectionExhausted' } },
-        });
-        await this.pauseForTools(a, phase, budgetKey, invalidReview, 'reviewCorrectionExhausted');
+      const attempts = countReviewFailure(budget);
+      if (attempts >= reviewCorrectionLimit) {
+        await this.pauseForTools(a, phase, budgetKey, operation, 'reviewCorrectionExhausted');
+      } else {
+        await this.persist(a);
       }
       continue;
     }
@@ -491,7 +507,11 @@ export async function agent(
     }
     const rejected = batch.find((item) => item.fault);
     if (rejected) {
-      budget.corrections = Math.min(3, budget.corrections + 1);
+      const reviewCorrection =
+        phase === 'reviewer' && batch.some((item) => item.call.name === 'submit_review');
+      const attempts = reviewCorrection
+        ? countReviewFailure(budget)
+        : (budget.corrections = Math.min(3, budget.corrections + 1));
       for (const { call, fault, operation } of batch) {
         await this.toolResult(
           a,
@@ -516,15 +536,13 @@ export async function agent(
             error: errorText('en', fault ?? { code: 'toolSkipped' }),
             diagnostic: fault?.params,
             allowedTools: definitions.map((definition) => definition.name),
-            attempt: budget.corrections,
+            attempt: attempts,
           },
         );
       }
       a.recovery.corrections = budget.corrections;
       await this.persist(a);
-      const reviewCorrection =
-        phase === 'reviewer' && batch.some((item) => item.call.name === 'submit_review');
-      if (budget.corrections >= (reviewCorrection ? 2 : 3)) {
+      if (attempts >= (reviewCorrection ? reviewCorrectionLimit : 3)) {
         await this.pauseForTools(
           a,
           phase,
@@ -539,7 +557,7 @@ export async function agent(
     a.recovery.corrections = 0;
     await this.persist(a);
     let failedOperation: string | undefined;
-    let pauseOperation: RecoveryOperation | undefined;
+    let pause: { operation: RecoveryOperation; reason: ToolPause['reason'] } | undefined;
     try {
       for (const { call, args, operation } of batch) {
         if (failedOperation) {
@@ -609,13 +627,13 @@ export async function agent(
                 ...args,
                 acceptance: [],
                 planVersion: a.summary.plan!.version,
-                completionMarker: /(?:^|\r?\n)TASK_COMPLETE(?:\r?\n|$)/.test(turn.text),
               } as unknown as ReviewResult;
               validateReview(
                 review,
                 a.summary.plan!,
                 a.reviewFeedback || Boolean(a.feedback.length),
               );
+              budget.reviewCorrections = 0;
               value = review;
             }
             accepted = this.redact(a, value) as Record<string, unknown>;
@@ -670,19 +688,25 @@ export async function agent(
           ...(fault ? { fault } : {}),
         };
         await this.toolResult(a, endpoint, history, operation, call, outcome, result);
-        const revision = await a.reader!.fingerprint();
-        const failures = failureCount(budget, call.name, args!, outcome, revision, command?.reason);
         if (fault) {
           failedOperation = operation.id;
-          if (failures >= 3) {
-            pauseOperation = operation;
+        }
+        if (phase === 'reviewer' && call.name === 'submit_review') {
+          if (fault && countReviewFailure(budget) >= reviewCorrectionLimit) {
+            pause = { operation, reason: 'reviewCorrectionExhausted' };
           }
-          if (phase === 'reviewer' && call.name === 'submit_review') {
-            budget.corrections = Math.min(2, budget.corrections + 1);
-            a.recovery.corrections = budget.corrections;
-            if (budget.corrections >= 2) {
-              pauseOperation = operation;
-            }
+        } else {
+          const revision = await a.reader!.fingerprint();
+          const failures = failureCount(
+            budget,
+            call.name,
+            args!,
+            outcome,
+            revision,
+            command?.reason,
+          );
+          if (failures >= 3) {
+            pause = { operation, reason: 'repeatedToolFailure' };
           }
         }
         await this.persist(a);
@@ -720,8 +744,8 @@ export async function agent(
       }
       throw error;
     }
-    if (pauseOperation) {
-      await this.pauseForTools(a, phase, budgetKey, pauseOperation, 'repeatedToolFailure');
+    if (pause) {
+      await this.pauseForTools(a, phase, budgetKey, pause.operation, pause.reason);
     }
   }
 }

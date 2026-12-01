@@ -12,6 +12,6 @@
 
 ## Local package
 
-The local package and checksum are `release/dual-mind-0.0.9.vsix` and `release/dual-mind-0.0.9.vsix.sha256`. [Installation](./usage.md#install-the-local-009-package)
+The local package and checksum are `release/dual-mind-0.0.9.vsix` and `release/dual-mind-0.0.9.vsix.sha256`. [Delivery record](./releasing.md#local-009-delivery)
 
 Validation covers attachment draft retention, redaction, snapshot reuse and native diff review with a mock model and temporary Git repository. [Development log](./development-log.md)

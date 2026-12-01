@@ -131,7 +131,7 @@ export function agentTools(phase: AgentPhase): ToolDefinition[] {
       {
         name: 'submit_review',
         description:
-          'Review the actual artifacts and evidence. Use pass + finish only when the whole task is complete and confidence is at least 0.8. Use pass + continue for a correct step with more work; use fail + continue when changes are needed. Continue requires a complete nextPlan. Add the standalone TASK_COMPLETE line after the tool call only when finishing.',
+          'Review the actual artifacts and evidence. Use pass + finish only when the whole task is complete and confidence is at least 0.8. Omit nextPlan when finishing. Use pass + continue for a correct step with more work. Use fail + continue when changes are needed. Continue requires a complete nextPlan.',
         parameters: object(
           {
             verdict: { type: 'string', enum: ['pass', 'fail'] },
@@ -427,9 +427,8 @@ export function validateReview(review: ReviewResult, plan: TaskPlan, feedback: b
     validatePlan(review.nextPlan, plan);
   } else if (
     review.verdict !== 'pass' ||
-    review.nextPlan ||
-    review.confidence! < 0.8 ||
-    review.completionMarker !== true
+    review.nextPlan !== undefined ||
+    review.confidence! < 0.8
   ) {
     throw new OperationError('reviewFinishInvalid');
   }

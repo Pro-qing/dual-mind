@@ -8,7 +8,7 @@
 
 [Compact task-list designs](./task-home-compact-proposal.md): scenes 28–29 are approved and implemented and document the home-layout and interaction changes now archived on local `master`.
 
-**Source version 0.0.9 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.9.md)
+**Source version 0.0.10 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.10.md)
 
 | Guide                                                   | Contents                                                                                |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -40,7 +40,8 @@ The [development log](./development-log.md) records code/documentation review, d
 
 ## Local source versions
 
-- [0.0.9](./release-notes-0.0.9.md): current local version, with editor attachments and native per-file diffs.
+- The current local version improves Reviewer acceptance, correction limits and recovery. [0.0.10](./release-notes-0.0.10.md)
+- Editor attachments and native per-file diffs. [0.0.9](./release-notes-0.0.9.md)
 - [0.0.8](./release-notes-0.0.8.md): providers, theme support, compact task headers and request groups.
 - [0.0.7](./release-notes-0.0.7.md): previous execution continuity, legacy-limit recovery and acceptance diagnostics.
 

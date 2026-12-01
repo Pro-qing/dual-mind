@@ -36,6 +36,13 @@ function nodeCommand(script: string) {
     "'" + value.replaceAll("'", process.platform === 'win32' ? "''" : "'\\''") + "'";
   return `${process.platform === 'win32' ? '& ' : ''}${quote(process.execPath)} -e ${quote(script)}`;
 }
+type ReviewReply =
+  | 'tool-only'
+  | 'text-marker'
+  | 'read'
+  | 'bad-arguments'
+  | 'low-confidence'
+  | 'continue-without-plan';
 async function setup(
   t: TestContext,
   options: {
@@ -51,6 +58,8 @@ async function setup(
     contextOverflow?: { once: boolean; summaryFailure?: boolean; large: boolean };
     git?: import('../../src/shared/model').GitStrategy;
     flip?: boolean;
+    reviewProtocol?: Protocol;
+    reviewReplies?: readonly ReviewReply[];
     approve?: boolean;
     slow?: boolean;
     slowWorker?: boolean;
@@ -107,6 +116,7 @@ async function setup(
   const f = fixture();
   let workerCalls = 0,
     reviewerCalls = 0;
+  let reviewTurns = 0;
   const captured: { agent: string; body: Record<string, unknown> }[] = [];
   let release: (() => void) | undefined;
   const server = await modelServer((request, response) => {
@@ -206,6 +216,7 @@ async function setup(
         response.end(JSON.stringify({ error: { code: 'temporary', message: 'fixture failure' } }));
         return;
       }
+      const reviewReply = phase === 'reviewer' ? options.reviewReplies?.[reviewTurns++] : undefined;
       const plan = {
         objective: 'Change file.txt to fixed.',
         requirements: texts.includes('Human-only correction')
@@ -269,13 +280,15 @@ async function setup(
           .at(-1) || '',
       );
       const approve =
-        !rejected &&
-        (options.approve ||
-          options.readingOnly ||
-          options.fixedInitially ||
-          (handoff?.round ?? 0) > 1) &&
-        !options.backgroundCommand &&
-        !handoff?.submission?.unresolved?.length;
+        reviewReply === 'tool-only' ||
+        reviewReply === 'low-confidence' ||
+        (!rejected &&
+          (options.approve ||
+            options.readingOnly ||
+            options.fixedInitially ||
+            (handoff?.round ?? 0) > 1) &&
+          !options.backgroundCommand &&
+          !handoff?.submission?.unresolved?.length);
       const preparing = options.autonomous && options.flip && count === 1;
       const workerStep =
         count -
@@ -392,7 +405,8 @@ async function setup(
                         arguments: JSON.stringify({
                           verdict: approve ? 'pass' : 'fail',
                           risk: approve ? 'low' : 'medium',
-                          confidence: approve ? 0.94 : 0.82,
+                          confidence:
+                            reviewReply === 'low-confidence' ? 0.79 : approve ? 0.94 : 0.82,
                           issues: approve ? [] : ['The submitted work still needs changes.'],
                           evidence: [
                             'Inspected actual file.txt and the recorded command evidence',
@@ -406,12 +420,17 @@ async function setup(
                             : 'The current artifacts or unresolved work need another iteration.',
                           summary: approve ? 'Verified.' : 'Fix the failing check.',
                           nextStep: {
-                            action: approve ? 'finish' : 'continue',
+                            action:
+                              approve && reviewReply !== 'continue-without-plan'
+                                ? 'finish'
+                                : 'continue',
                             instructions: approve
                               ? 'No further changes are required.'
                               : 'Address the review findings.',
                           },
-                          ...(approve ? {} : { nextPlan: plan }),
+                          ...(approve || reviewReply === 'continue-without-plan'
+                            ? {}
+                            : { nextPlan: plan }),
                         }),
                       };
       const id = `${agent}-${count}`;
@@ -489,10 +508,21 @@ async function setup(
           arguments: '{"path":"file.txt"}',
         }));
       }
+      if (reviewReply === 'text-marker') {
+        batch = [];
+      } else if (reviewReply === 'read') {
+        batch = [{ id, name: 'read_file', arguments: '{"path":"file.txt"}' }];
+      } else if (reviewReply === 'bad-arguments') {
+        batch = [{ id, name: 'submit_review', arguments: '{"verdict":"pass"}' }];
+      }
       const publicText =
-        options.contextOverflow?.large && agent === 'worker' && count === 1
-          ? 'public investigation '.repeat(1500)
-          : `${agent} public output${agent === 'reviewer' && call.name === 'submit_review' && approve ? '\nTASK_COMPLETE' : ''}`;
+        reviewReply === 'tool-only'
+          ? ''
+          : reviewReply === 'text-marker'
+            ? 'TASK_COMPLETE'
+            : options.contextOverflow?.large && agent === 'worker' && count === 1
+              ? 'public investigation '.repeat(1500)
+              : `${agent} public output`;
       const send = () => {
         response.setHeader('Content-Type', 'text/event-stream');
         if (options.streamSecret) {
@@ -509,7 +539,7 @@ async function setup(
         }
         const events = request.url?.endsWith('/responses')
           ? [
-              { type: 'response.output_text.delta', delta: publicText },
+              ...(publicText ? [{ type: 'response.output_text.delta', delta: publicText }] : []),
               {
                 type: 'response.completed',
                 response: {
@@ -530,26 +560,56 @@ async function setup(
                 },
               },
             ]
-          : [
-              {
-                choices: [
+          : request.url?.endsWith('/messages')
+            ? [
+                { type: 'message_start', message: { usage: { input_tokens: 1 } } },
+                ...(publicText
+                  ? [
+                      {
+                        type: 'content_block_start',
+                        index: 0,
+                        content_block: { type: 'text', text: publicText },
+                      },
+                    ]
+                  : []),
+                ...batch.flatMap((item, index) => [
                   {
-                    index: 0,
-                    delta: {
-                      content: publicText,
-                      tool_calls: batch.map((item, index) => ({
-                        index,
-                        id: item.id,
-                        type: 'function',
-                        function: { name: item.name, arguments: item.arguments },
-                      })),
-                    },
-                    finish_reason: 'tool_calls',
+                    type: 'content_block_start',
+                    index: index + 1,
+                    content_block: { type: 'tool_use', id: item.id, name: item.name, input: {} },
                   },
-                ],
-              },
-              '[DONE]',
-            ];
+                  {
+                    type: 'content_block_delta',
+                    index: index + 1,
+                    delta: { type: 'input_json_delta', partial_json: item.arguments },
+                  },
+                ]),
+                {
+                  type: 'message_delta',
+                  delta: { stop_reason: batch.length ? 'tool_use' : 'end_turn' },
+                },
+                { type: 'message_stop' },
+              ]
+            : [
+                {
+                  choices: [
+                    {
+                      index: 0,
+                      delta: {
+                        content: publicText,
+                        tool_calls: batch.map((item, index) => ({
+                          index,
+                          id: item.id,
+                          type: 'function',
+                          function: { name: item.name, arguments: item.arguments },
+                        })),
+                      },
+                      finish_reason: batch.length ? 'tool_calls' : 'stop',
+                    },
+                  ],
+                },
+                '[DONE]',
+              ];
         response.end(
           events.map((e) => `data: ${typeof e === 'string' ? e : JSON.stringify(e)}\n\n`).join(''),
         );
@@ -581,7 +641,10 @@ async function setup(
     return id;
   };
   const worker = await connection('worker', options.flip ? 'responses' : 'chatCompletions');
-  const reviewer = await connection('reviewer', options.flip ? 'chatCompletions' : 'responses');
+  const reviewer = await connection(
+    'reviewer',
+    options.reviewProtocol ?? (options.flip ? 'chatCompletions' : 'responses'),
+  );
   await f.store.dispatch({
     kind: 'role.save',
     id: 'bug',
@@ -915,7 +978,7 @@ test('external artifact changes invalidate review evidence and pause for explici
   h.release();
   await waitUntil(() => h.service.snapshot().runs[0].status === 'paused');
   assert.ok(
-    (await h.records.history(run.id)).some((event) => event.text.includes('evidence is invalid')),
+    (await h.records.history(run.id)).some((event) => event.fault?.code === 'reviewChanged'),
   );
   await h.service.request({ kind: 'resume', runId: run.id });
   await waitUntil(() => h.service.snapshot().runs[0].plan?.version === 2);
@@ -1724,6 +1787,178 @@ test('uncertain command process blocks recovery and prevents new work from start
   });
   await service.shutdown();
 });
+for (const protocol of ['chatCompletions', 'responses', 'anthropic'] as const) {
+  test(`a tool-only review can finish the task (${protocol})`, async (t) => {
+    const h = await setup(t, {
+      readingOnly: true,
+      reviewProtocol: protocol,
+      reviewReplies: ['tool-only'],
+    });
+    await h.service.request({ kind: 'start', taskId: h.task.id });
+    const run = h.records.runs[0];
+    await waitUntil(() => terminalStatuses.includes(run.status));
+    assert.equal(run.status, 'completed', run.error);
+    assert.equal(run.review?.nextStep?.action, 'finish');
+    assert.equal(run.review?.completionMarker, undefined);
+    assert.ok((await h.workspaces.artifacts.inspect(h.task.id)).accepted);
+    const review = h.captured.filter((request) => hasReviewTool(request.body));
+    assert.equal(review.length, 1);
+    assert.doesNotMatch(JSON.stringify(review[0]), /TASK_COMPLETE/);
+  });
+}
+
+function hasReviewTool(body: Record<string, unknown>) {
+  return (body.tools as { name?: string; function?: { name: string } }[]).some(
+    (tool) => (tool.name || tool.function?.name) === 'submit_review',
+  );
+}
+
+for (const legacy of [false, true]) {
+  test(`review failure cap survives read-only calls and explicit resume (legacy=${legacy})`, async (t) => {
+    const h = await setup(t, {
+      readingOnly: true,
+      reviewReplies: ['text-marker', 'read', 'bad-arguments', 'low-confidence', 'tool-only'],
+    });
+    await h.service.request({ kind: 'start', taskId: h.task.id });
+    const run = h.records.runs[0];
+    await waitUntil(() => run.status === 'paused');
+    assert.equal(run.fault?.code, 'reviewCorrectionExhausted');
+    assert.equal(run.toolPause?.count, 2);
+    assert.equal(h.captured.filter((request) => hasReviewTool(request.body)).length, 3);
+    const key = run.toolPause!.budgetKey;
+    const history = await h.records.history(run.id);
+    assert.ok(history.some((event) => event.fault?.code === 'completionMissing'));
+    assert.ok(history.some((event) => event.tool?.tool === 'read_file' && !event.fault));
+    assert.ok(history.some((event) => event.fault?.code === 'toolArgumentsInvalid'));
+    assert.ok(!(await h.workspaces.artifacts.inspect(h.task.id)).accepted);
+    const saved = await h.records.recovery(run.id).load();
+    assert.equal(saved!.state.budgets[key].reviewCorrections, 2);
+    assert.equal(saved!.state.budgets[key].corrections, 0);
+    const submission = run.submission;
+    let service = h.service;
+    let records = h.records;
+    if (legacy) {
+      await service.shutdown();
+      records = new RunRecords(h.f.workspace, () => h.storage);
+      const journal = records.recovery(run.id);
+      const old = (await journal.load())!.state;
+      old.budgets[key].corrections = 2;
+      old.corrections = 2;
+      delete old.budgets[key].reviewCorrections;
+      await journal.state(old);
+      service = new ExecutionService(
+        h.f.store,
+        h.workspaces,
+        records,
+        h.runner,
+        undefined,
+        undefined,
+        h.python,
+      );
+      t.after(() => service.shutdown());
+      await service.ready;
+    }
+    const workers = h.captured.filter((request) => request.agent === 'worker').length;
+    await service.request({ kind: 'resume', runId: run.id });
+    await waitUntil(() => records.runs[0].status === 'completed');
+    const resumed = records.runs[0];
+    assert.equal(resumed.id, run.id);
+    assert.deepEqual(resumed.submission, submission);
+    assert.equal(h.captured.filter((request) => request.agent === 'worker').length, workers);
+    const continued = await records.recovery(resumed.id).load();
+    assert.equal(continued!.state.budgets[key].reviewCorrections, 0);
+    assert.equal(continued!.state.budgets[key].calls, 4);
+  });
+}
+
+test('a saved semantic review rejection contributes to the cap after an interruption', async (t) => {
+  const failure = { agent: 'reviewer' as const, phase: 'reviewer' as const, at: 3, enabled: true };
+  const h = await setup(t, {
+    readingOnly: true,
+    failure,
+    reviewReplies: ['low-confidence', 'continue-without-plan'],
+  });
+  await h.service.request({ kind: 'start', taskId: h.task.id });
+  const run = h.records.runs[0];
+  await waitUntil(() => run.status === 'failed');
+  await h.service.shutdown();
+  const records = new RunRecords(h.f.workspace, () => h.storage);
+  const service = new ExecutionService(
+    h.f.store,
+    h.workspaces,
+    records,
+    h.runner,
+    undefined,
+    undefined,
+    h.python,
+  );
+  t.after(() => service.shutdown());
+  await service.ready;
+  failure.enabled = false;
+  const requests = h.captured.length;
+  await service.request({ kind: 'resume', runId: run.id });
+  await waitUntil(() => records.runs[0].status === 'paused');
+  const paused = records.runs[0];
+  assert.equal(paused.fault?.code, 'reviewCorrectionExhausted');
+  assert.equal(h.captured.length, requests + 1);
+  assert.equal(
+    (await records.recovery(run.id).load())!.state.budgets[paused.toolPause!.budgetKey]
+      .reviewCorrections,
+    2,
+  );
+  const faults = (await records.history(run.id))
+    .filter((event) => event.tool?.tool === 'submit_review')
+    .map((event) => event.fault?.code);
+  assert.deepEqual(faults, ['reviewFinishInvalid', 'reviewIncomplete']);
+  assert.ok(!(await h.workspaces.artifacts.inspect(h.task.id)).accepted);
+});
+
+test('feedback on a paused review requires a new plan before acceptance', async (t) => {
+  const h = await setup(t, {
+    readingOnly: true,
+    holdReview: true,
+    reviewReplies: ['tool-only', 'tool-only'],
+  });
+  await h.service.request({ kind: 'start', taskId: h.task.id });
+  await waitUntil(h.hasRequest);
+  const run = h.records.runs[0];
+  await h.service.request({ kind: 'pause', runId: run.id });
+  h.release();
+  await waitUntil(() => run.status === 'paused');
+  await h.service.request({ kind: 'feedback', runId: run.id, text: 'Verify another condition.' });
+  await h.service.request({ kind: 'resume', runId: run.id });
+  await waitUntil(() => run.fault?.code === 'reviewCorrectionExhausted' && run.status === 'paused');
+  const errors = (await h.records.history(run.id)).filter(
+    (event) => event.fault?.code === 'feedbackPending',
+  );
+  assert.equal(errors.length, 2);
+  assert.ok(!(await h.workspaces.artifacts.inspect(h.task.id)).accepted);
+});
+
+test('an edit at artifact acceptance requires a fresh structured review', async (t) => {
+  const h = await setup(t, { readingOnly: true, reviewReplies: ['tool-only', 'tool-only'] });
+  const accept = h.workspaces.artifacts.accept.bind(h.workspaces.artifacts);
+  let edits = 0;
+  h.workspaces.artifacts.accept = async (taskId, runId, revision) => {
+    if (edits++ === 0) {
+      await writeFile(join(h.records.runs[0].directory!, 'file.txt'), 'new revision');
+    }
+    return accept(taskId, runId, revision);
+  };
+  await h.service.request({ kind: 'start', taskId: h.task.id });
+  const run = h.records.runs[0];
+  await waitUntil(() => run.status === 'paused');
+  assert.ok(!(await h.workspaces.artifacts.inspect(h.task.id)).accepted);
+  assert.equal(run.review, undefined);
+  assert.ok(
+    (await h.records.history(run.id)).some((event) => event.fault?.code === 'reviewChanged'),
+  );
+  await h.service.request({ kind: 'resume', runId: run.id });
+  await waitUntil(() => run.status === 'completed');
+  assert.equal(h.captured.filter((request) => hasReviewTool(request.body)).length, 2);
+  assert.ok((await h.workspaces.artifacts.inspect(h.task.id)).accepted);
+});
+
 test('correction pause survives storage and explicit resume keeps total call budgets', async (t) => {
   const h = await setup(t, { badArguments: 'always', readingOnly: true });
   await h.service.request({ kind: 'start', taskId: h.task.id });

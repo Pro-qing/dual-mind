@@ -266,7 +266,7 @@ const server = createServer((request, response) => {
       const id = `${worker ? 'worker' : 'reviewer'}-${turn}`;
       const publicText =
         call.name === 'submit_review' && approve
-          ? 'Artifact reviewed.\nTASK_COMPLETE\n'
+          ? 'Artifact reviewed.\n'
           : 'Working on the isolated task artifact.\n';
       response.setHeader('Content-Type', 'text/event-stream');
       const events = request.url.endsWith('/responses')
@@ -1711,6 +1711,7 @@ async function validateInterface() {
   await click(f, 'Delete task: Restored UI artifact');
   await f.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
   await f.getByRole('button', { name: 'Reading acceptance task', exact: true }).click();
+  await f.getByRole('heading', { name: 'Reading acceptance task', exact: true }).waitFor();
   await click(f, 'Delete task: Reading acceptance task');
   await f.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
   await f.getByRole('heading', { name: 'No tasks yet', exact: true }).waitFor();

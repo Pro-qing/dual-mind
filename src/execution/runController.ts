@@ -378,6 +378,15 @@ export async function boundary(this: ExecutionRuntime, a: Active, phase: RunStat
     await this.state(a, phase);
   }
 }
+async function pauseStaleReview(this: ExecutionRuntime, a: Active) {
+  a.summary.review = undefined;
+  a.recovery.reviewRevision = undefined;
+  a.pause = true;
+  await this.move(a, 'reviewer');
+  const fault = { code: 'reviewChanged' } as const;
+  await this.emit(a, 'error', errorText('en', fault), undefined, undefined, fault);
+  await this.boundary(a, 'reviewer');
+}
 export async function start(this: ExecutionRuntime, taskId: string, continuation = false) {
   if (this.shutdownUnconfirmed) {
     throw new OperationError('shutdownUnconfirmed');
@@ -770,7 +779,7 @@ User requirements:\n${a.input.task.requirements}\nScope work to this task and ne
     a.histories.reviewer = [
       {
         role: 'system',
-        content: `You are Reviewer. During planning, inspect relevant files and create an executable plan for Worker with submit_plan. During acceptance, use only read-only inspection tools: list_files, read_file, task_status, task_diff, read_operation and read_command_output. You cannot run commands, write/delete files or alter the task workspace. Host-run checks and Worker evidence are inputs, not automatic acceptance gates; inspect their output and judge the actual artifacts. Return submit_review with verdict pass/fail, risk, confidence from 0 to 1, issues, evidence, reasoning, summary and nextStep. Use pass + continue when this step is correct but more work remains. Use fail + continue when changes are needed. Continue requires a complete nextPlan. Use pass + finish only when the entire task is complete and confidence is at least 0.8; after the tool call, output TASK_COMPLETE on its own line. A finish verdict without that standalone marker is invalid. Never let TASK_COMPLETE in planning or answering end execution. Human feedback must be addressed before finishing. When user_messages arrives, answer questions with submit_answer or issue a plan for requested modifications; handle queued requests individually and in order. Never ignore queued modification requests.\nTask-specific review focus:\n${a.input.task.role.instructions}\n${common}`,
+        content: `You are Reviewer. During planning, inspect relevant files and create an executable plan for Worker with submit_plan. During acceptance, use only read-only inspection tools: list_files, read_file, task_status, task_diff, read_operation and read_command_output. You cannot run commands, write/delete files or alter the task workspace. Host-run checks and Worker evidence are inputs, not automatic acceptance gates; inspect their output and judge the actual artifacts. Call submit_review with verdict pass/fail, risk, confidence from 0 to 1, issues, evidence, reasoning, summary and nextStep. Use pass + continue when this step is correct but more work remains. Use fail + continue when changes are needed. Continue requires a complete nextPlan. Use pass + finish only when the entire task is complete and confidence is at least 0.8. Omit nextPlan when finishing. Human feedback must be addressed before finishing. When user_messages arrives, answer questions with submit_answer or issue a plan for requested modifications; handle queued requests individually and in order. Never ignore queued modification requests.\nTask-specific review focus:\n${a.input.task.role.instructions}\n${common}`,
       },
     ];
     a.contexts = {
@@ -1055,7 +1064,14 @@ User requirements:\n${a.input.task.requirements}\nScope work to this task and ne
           break;
         }
         case 'reviewer': {
-          const revision = await this.fingerprint(a.reader);
+          const revision =
+            a.recovery.accepted?.phase === 'reviewer'
+              ? a.recovery.reviewRevision
+              : await this.fingerprint(a.reader);
+          if (revision === undefined) {
+            await pauseStaleReview.call(this, a);
+            break;
+          }
           a.recovery.reviewRevision = revision;
           await this.persist(a);
           a.histories.reviewer.push({
@@ -1075,30 +1091,13 @@ User requirements:\n${a.input.task.requirements}\nScope work to this task and ne
               additionalChecks: a.additional,
               revision,
               instruction:
-                'Read actual artifacts and recorded output as needed. Command failures and missing criterion citations are review inputs, not automatic vetoes. Return the Pair-style structured review. Continue requires nextPlan; finish requires pass, confidence >= 0.8, and TASK_COMPLETE on its own line.',
+                'Read actual artifacts and recorded output as needed. Command failures and missing criterion citations are review inputs, not automatic vetoes. Call submit_review. Continue requires a complete nextPlan. Finish requires pass, confidence of at least 0.8, and no nextPlan.',
             }),
           });
-          let review = (await this.agent(a, 'reviewer')) as unknown as ReviewResult;
-          if (revision !== (await this.fingerprint(a.reader)) || a.feedback.length) {
-            await this.emit(
-              a,
-              'error',
-              errorText('en', { code: 'reviewChanged' }),
-              undefined,
-              undefined,
-              { code: 'reviewChanged' },
-            );
-            a.recovery.accepted = undefined;
-            a.reviewFeedback = true;
-            a.pause = true;
-            await this.persist(a);
-            await this.boundary(a, 'reviewer');
-            a.histories.reviewer.push({
-              role: 'user',
-              content:
-                'Artifacts changed during acceptance. Inspect the current state and issue fail + continue with a new plan, or pass + continue if the current step is valid but more work remains.',
-            });
-            review = (await this.agent(a, 'reviewer')) as unknown as ReviewResult;
+          const review = (await this.agent(a, 'reviewer')) as unknown as ReviewResult;
+          if (revision !== (await this.fingerprint(a.reader))) {
+            await pauseStaleReview.call(this, a);
+            break;
           }
           a.summary.review = review;
           (a.recovery.projections ??= []).push({
@@ -1122,13 +1121,7 @@ User requirements:\n${a.input.task.requirements}\nScope work to this task and ne
         }
         case 'reviewResult': {
           const review = a.summary.review!;
-          if (
-            review.verdict === 'pass' &&
-            review.nextStep?.action === 'finish' &&
-            review.confidence !== undefined &&
-            review.confidence >= 0.8 &&
-            review.completionMarker === true
-          ) {
+          if (review.nextStep?.action === 'finish') {
             await this.move(a, 'completed');
           } else {
             if (!review.nextPlan) {
@@ -1148,18 +1141,32 @@ User requirements:\n${a.input.task.requirements}\nScope work to this task and ne
         }
         case 'completed': {
           await this.boundary(a, 'reviewer');
-          if (
-            await this.finishMessages(a, 'completed', async () => {
-              const revision = await this.fingerprint(a.reader!);
-              validateReview(
-                a.summary.review!,
-                a.summary.plan!,
-                a.reviewFeedback || Boolean(a.feedback.length),
-              );
-              await this.workspaces.artifacts.accept(a.summary.taskId, a.summary.id, revision);
-            })
-          ) {
-            return;
+          if (a.feedback.length) {
+            a.summary.review = undefined;
+            await this.move(a, 'reviewer');
+            break;
+          }
+          try {
+            if (
+              await this.finishMessages(a, 'completed', async () => {
+                const revision = a.recovery.reviewRevision;
+                if (revision === undefined || revision !== (await this.fingerprint(a.reader!))) {
+                  throw new OperationError('reviewChanged');
+                }
+                validateReview(a.summary.review!, a.summary.plan!, a.reviewFeedback);
+                await this.workspaces.artifacts.accept(a.summary.taskId, a.summary.id, revision);
+              })
+            ) {
+              return;
+            }
+          } catch (error) {
+            if (
+              !(error instanceof OperationError) ||
+              (error.code !== 'reviewChanged' && error.code !== 'artifactChanged')
+            ) {
+              throw error;
+            }
+            await pauseStaleReview.call(this, a);
           }
           break;
         }

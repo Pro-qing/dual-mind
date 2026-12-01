@@ -6,7 +6,7 @@
 
 **当前功能：**[工作树、上下文摘要与成果收尾](./task-lifecycle.md)及[工具错误处理](./tool-errors.md)的宿主与前端自 0.0.6 起提供。[场景 30–34](./task-lifecycle-proposal.md)与[场景 35–37](./tool-errors-proposal.md)保留原审核和实现记录。
 
-**当前源码版本 0.0.9 · 2026-12-01 在本地准备。** [版本说明](./release-notes-0.0.9.md)
+**当前源码版本 0.0.10 · 2026-12-01 在本地准备。** [版本说明](./release-notes-0.0.10.md)
 
 ## 页面状态与错误兼容
 
@@ -107,7 +107,7 @@ Webview 本地导航为 `{view: "home"}`、`{view: "task", taskId}` 或 `{view: 
 
 状态包括 preparing、planning、worker、checking、reviewer、answering、pausing、paused、stopping，以及终态 answered／stopped／completed／roundLimit／failed／interrupted。answered 仅表示答疑完成，不是验收通过。暂停仍占用工作区名额；停止须在取消请求和命令结束后确认。宿主重载将未完成执行标记中断，手动重新执行创建新执行 ID，不重放旧调用。宿主拒绝编辑活动任务及修改关联连接的地址／协议／密钥。删除活动任务先停止执行，再移除可见执行历史，保留 Git 成果。
 
-初始规划通过 `submit_plan` 下发方案，`finish_work` 提交成果，`submit_review` 返回包含证据、信心、风险和下一步的 `pass`／`fail` 结论；普通文本不能替代这些工具。宿主执行并记录已启用的附加检查，但命令失败、未逐项引用验收条件及 Worker 报告的未解决项都只是 Reviewer 判断材料，不会自动否决验收。Reviewer 只能读取文件和记录，不能执行命令或修改成果。完成要求 `pass`、信心不低于 0.8、没有待处理反馈、审核期间成果未改变，并在 Reviewer 最终响应中以独立一行输出 `TASK_COMPLETE`；继续则必须给出完整新方案。双方历史从不合并；显式提交／合并使用独立的宿主成果操作，不属于模型工具权限。
+初始规划通过 `submit_plan` 下发方案，`finish_work` 提交成果，`submit_review` 返回包含证据、置信度、风险和下一步的 `pass`／`fail` 结论。任务以工具调用中的结论为准。宿主执行并记录已启用的附加检查。命令失败、未逐项引用验收条件及 Worker 报告的未解决项供 Reviewer 判断。Reviewer 使用只读工具。结束任务时提交 `pass`、`nextStep.action: "finish"` 和不低于 0.8 的置信度，并省略 `nextPlan`。宿主在记录验收前检查待处理反馈和审查时的成果指纹。`continue` 需要完整的后续方案。双方各自保留历史，用户通过宿主成果操作确认提交和合入。
 
 ## 任务分支选择
 
@@ -123,7 +123,7 @@ ExecutionConfig 新增可选 customCommandsEnabled；缺省按原命令数组是
 
 TaskPlan 包含宿主分配的 version、objective、requirements、steps、criteria 和 revisionReason。每个验收项包含稳定 id、description、verification（command／reading）、evidence 及 reason；reading 必须说明原因。方案最多 40 个步骤和 40 个验收项。修订必须说明原因并保留已有验收 ID 与验证方式。
 
-Worker 的 `finish_work` 包含 summary、completedSteps、可选 evidence 和 unresolved；宿主补充 planVersion 与成果 revision。Reviewer 的 `submit_review` 包含 `pass`／`fail`、risk、confidence、issues、evidence、reasoning、summary 和 nextStep；`continue` 必须提供 nextPlan。命令／检查结果和验收项引用由 Reviewer 判断，不是自动通过门槛。完成要求 pass、信心 ≥ 0.8、没有待处理反馈、成果未改变及独立完成标记。
+Worker 的 `finish_work` 包含 `summary`、`completedSteps`、可选的 `evidence` 和 `unresolved`。宿主补充 `planVersion` 与成果指纹。Reviewer 的 `submit_review` 包含 `pass`／`fail`、`risk`、`confidence`、`issues`、`evidence`、`reasoning`、`summary` 和 `nextStep`。同一审查轮次和方案版本允许一次自动纠正。第二次无效回复触发 `reviewCorrectionExhausted` 暂停，只读检查保留当前计数。
 
 `unresolved` 用于向 Reviewer 说明 Worker 报告的阻塞事项。旧 `evidenceInvalid` 记录继续可读；消息封装和存储版本保持兼容。模型／工具计数不设累计上限，恢复时保留。存在未完成且被跟踪的子进程时，命令返回 `backgroundIncomplete` 并保留 `actualExitCode`，供 Reviewer 判断。
 

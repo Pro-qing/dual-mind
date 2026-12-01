@@ -2,14 +2,16 @@
 
 [简体中文](./CHANGELOG.zh.md) · [Project home](./README.md)
 
-## Unreleased
+## 0.0.10 — Structured Reviewer acceptance (locally prepared, 2026-12-01)
 
-- Fix Windows task preparation and artifact review when the same absolute path uses different drive-letter casing. Retrying reuses the task's original worktree and branch. See issue #1 and the [recovery guide](./docs/en/execution-recovery.md).
+- Finish tasks from a valid structured review and pause after one failed correction. Continuing a paused review reuses the existing Worker submission and evidence. [Recovery guide](./docs/en/execution-recovery.md)
+- Verify feedback and the reviewed artifact fingerprint before recording acceptance. See the [0.0.10 version notes](./docs/en/release-notes-0.0.10.md).
 
 ## 0.0.9 — Editor integration (2026-12-01)
 
 - Attach a redacted selection or file buffer to task requirements and chat. Saved snapshots are reused on queue, retry and recovery.
 - Inspect task changes in native read-only file diffs against the task baseline. Open the corresponding artifact panel to confirm commit or merge. [Usage](./docs/en/usage.md#editor-context-and-file-diffs)
+- The `v0.0.9` source tag includes the fix for Windows drive-letter casing in task preparation and artifact review. Retrying reuses the original worktree and branch. See issue #1 and the [recovery guide](./docs/en/execution-recovery.md).
 - See the [0.0.9 notes](./docs/en/release-notes-0.0.9.md) for the local package and validation record.
 
 ## 0.0.8 — Model access and a theme-aware workbench (locally prepared, awaiting manual publication, 2026-11-25)

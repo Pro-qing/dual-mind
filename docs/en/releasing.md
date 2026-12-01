@@ -2,7 +2,15 @@
 
 [简体中文](../zh/releasing.md) · [Documentation](./README.md)
 
-**Source version 0.0.9 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.9.md)
+**Source version 0.0.10 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.10.md)
+
+## Local 0.0.10 delivery
+
+Version 0.0.10 improves structured Reviewer acceptance and recovery. The local package is `release/dual-mind-0.0.10.vsix` and its checksum is `release/dual-mind-0.0.10.vsix.sha256`. [Version notes](./release-notes-0.0.10.md) · [Validation record](./development-log.md)
+
+```bash
+(cd release && sha256sum --check dual-mind-0.0.10.vsix.sha256)
+```
 
 ## Local 0.0.9 delivery
 

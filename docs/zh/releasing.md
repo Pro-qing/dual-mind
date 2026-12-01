@@ -2,7 +2,15 @@
 
 [English](../en/releasing.md) · [文档索引](./README.md)
 
-**当前源码版本 0.0.9 · 2026-12-01 在本地准备。** [版本说明](./release-notes-0.0.9.md)
+**当前源码版本 0.0.10 · 2026-12-01 在本地准备。** [版本说明](./release-notes-0.0.10.md)
+
+## 0.0.10 本地交付
+
+0.0.10 优化 Reviewer 结构化验收与恢复。本地安装包为 `release/dual-mind-0.0.10.vsix`，校验文件为 `release/dual-mind-0.0.10.vsix.sha256`。[版本说明](./release-notes-0.0.10.md) · [验证记录](./development-log.md)
+
+```bash
+(cd release && sha256sum --check dual-mind-0.0.10.vsix.sha256)
+```
 
 ## 0.0.9 本地交付
 

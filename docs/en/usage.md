@@ -6,7 +6,7 @@
 
 **Current capabilities:** [worktrees, context summaries and artifact operations](./task-lifecycle.md), together with [tool-error handling](./tool-errors.md), were introduced in 0.0.6 with host and frontend support. [Scenes 30–34](./task-lifecycle-proposal.md) and [scenes 35–37](./tool-errors-proposal.md) retain their original approval and implementation records.
 
-**Source version 0.0.9 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.9.md)
+**Source version 0.0.10 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.10.md)
 
 ## Home, task detail, and errors
 
@@ -34,16 +34,16 @@ If you installed the old development identity, follow the Preview 1 switching in
 
 The Preview label identifies this extension's early development stage. It uses the regular Marketplace channel; selecting a pre-release channel is not required. Future published updates under the same ID will use higher extension versions and can be installed through VS Code's normal extension update flow. GitHub releases retain the corresponding VSIX and checksum.
 
-## Install the local 0.0.9 package
+## Install the local 0.0.10 package
 
 Verify the local package from the project root before installing it.
 
 ```bash
-(cd release && sha256sum --check dual-mind-0.0.9.vsix.sha256) &&
-  code --install-extension ./release/dual-mind-0.0.9.vsix
+(cd release && sha256sum --check dual-mind-0.0.10.vsix.sha256) &&
+  code --install-extension ./release/dual-mind-0.0.10.vsix
 ```
 
-You can also verify the checksum and select the VSIX with **Extensions: Install from VSIX...**. The extension ID is `Pro-qing.dual-mind`. [Version notes](./release-notes-0.0.9.md)
+You can also verify the checksum and select the VSIX with **Extensions: Install from VSIX...**. The extension ID is `Pro-qing.dual-mind`. [Version notes](./release-notes-0.0.10.md)
 
 ## Download, verify, and install a VSIX
 
@@ -154,7 +154,7 @@ Open the workbench from the **DualMind activity-bar icon** and create a task. Cr
 2. Open a trusted single-folder Git repository with a committed named branch. Direct mode requires a clean directory; managed mode permits source changes and does not copy them. Select a managed worktree, the current branch or an existing local branch.
 3. Describe the requirements and press Start. **Reviewer first reads relevant project context, decomposes the request and issues an executable plan with acceptance criteria.** Initial planning does not consume an execution round.
 4. **Worker implements that plan**, prepares project dependencies as needed, changes files and selects concrete verification commands. No preparation/check configuration is required. Worker does not automatically install system toolchains.
-5. Worker submits artifacts, actual execution evidence and outstanding issues. **Reviewer inspects actual files, differences and recorded check output, then returns a Pair-style pass/fail judgment.** Check failures and missing criterion citations inform Reviewer but are not automatic host vetoes. Reviewer is read-only and cannot run commands or edit files. Finishing requires pass, confidence ≥ 0.8, no pending feedback, unchanged artifacts and `TASK_COMPLETE` on its own line in the final Reviewer response. Rejection must include the next executable plan, which Worker automatically follows until completion, the round limit or a stop request.
+5. Worker submits artifacts, actual execution evidence and outstanding issues. **Reviewer inspects actual files, differences and recorded check output, then returns a Pair-style pass/fail judgment.** Check failures and missing criterion citations inform Reviewer. Reviewer uses read-only inspection tools. Finishing requires `pass + finish` in `submit_review`, confidence ≥ 0.8, no next plan, no pending feedback and the reviewed version of the artifacts. A decision to continue requires the next executable plan, which Worker automatically follows until completion, the round limit or a stop request.
 
 Task detail shows the current plan version, steps, criteria, submission and verdict; history retains each plan and actual command records. Results include exit status, output and evidence IDs. Reviewer can assess failed or unreferenced evidence together with the current artifacts; the host independently guards changes made during review and does not turn command status into an acceptance gate. Documentation-only work may use reading review with reasons and concrete evidence. Acceptance does not commit, merge or push.
 

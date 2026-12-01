@@ -2,6 +2,21 @@
 
 [English](../en/development-log.md) · [开发指南](./development.md)
 
+## 2026-12-01 — 0.0.10 本地版本准备
+
+- 将扩展清单和锁文件的两处版本同步为 0.0.10。核对中英文源码版本标记、版本索引、安装说明、打包说明和更新日志。[版本说明](./release-notes-0.0.10.md)
+- 移除真实 Webview 模拟 Reviewer 回复中的完成标记，验证结构化验收流程。首次运行在选中待删除的任务后超时，测试等待任务详情标题出现后再打开删除操作。
+- 包内扩展宿主和 Webview 产物与已验证的 Reviewer 候选包逐字节一致，本轮版本准备复用下方 `npm run check` 的运行测试结果，并在 0.0.10 重新校验类型、lint、格式与文档。
+- 在 VS Code 1.100.0 上，`npm test` 通过 3 项扩展宿主测试，`npm run test:ui` 重跑通过，生成 130 张 Webview 截图并通过 18 项原生侧栏检查。
+- `npm run package` 生成 `release/dual-mind-0.0.10.vsix`，核对扩展清单、内置工具、压缩包和 SHA-256 校验值。[本地交付](./releasing.md#0010-本地交付)
+
+## 2026-12-01 — Reviewer 结构化验收
+
+- 以 `submit_review` 判定任务结束，记录验收前核对审查时的成果指纹。单独累计审查纠正次数，第二次无效回复后暂停。手动继续时恢复保存的 Reviewer 阶段并复用 Worker 证据。旧检查点和历史记录仍可读取。
+- 检索双语验收要求、模型提示、成果指纹和恢复限制，同步协议、使用说明、架构、工具错误、恢复指南及更新日志。历史版本说明及开发记录保留各自对应的行为。[协议](./protocol.md) · [恢复说明](./execution-recovery.md)
+- 在 Ubuntu 20.04.6 x64 和 Node.js 24.22.3 上，`npm run check` 通过 22 项环境测试、7 项工具测试和 358 项本地测试，跳过 2 项 Windows 专用用例。本地模拟模型覆盖 Chat Completions、Responses 和 Anthropic Messages，并验证混合纠正错误、待处理反馈、成果变更和从旧检查点继续。只读检查成功加载了 `feature0.0.10` 暂停在 Reviewer 阶段的原始检查点。
+- `npm test` 在 VS Code 1.100.0 通过全部 3 项扩展宿主测试。`npm run package` 生成 `release/dual-mind-0.0.9-reviewer.vsix`，已核对包清单和内置工具。
+
 ## 2026-12-01 — Windows 任务路径与盘符大小写
 
 - 修复 Issue #1 报告的路径比较问题。Windows 绝对路径比较仅忽略盘符大小写，仓库和存储的内存锁沿用相同规则。重试根据已记录的 Git 公共目录计算原工作树位置。宿主继续检查目录重定向、源仓库边界及 Git 归属。

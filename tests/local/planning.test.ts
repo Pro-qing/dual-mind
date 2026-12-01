@@ -51,7 +51,6 @@ const review: ReviewResult = {
   acceptance: [],
   nextStep: { action: 'finish', instructions: '' },
   planVersion: plan.version,
-  completionMarker: true,
 };
 
 test('plans remain actionable and revisions preserve stable acceptance IDs', () => {
@@ -93,14 +92,21 @@ test('Worker submissions may omit per-criterion command citations', () => {
   );
 });
 
-test('Pair-style finish requires pass, confidence threshold and the independent marker', () => {
+test('Pair-style finish requires pass, confidence of at least 0.8 and no next plan', () => {
   validateReview(review, plan, false);
+  validateReview({ ...review, confidence: 0.8, completionMarker: false }, plan, false);
   assert.throws(() => validateReview({ ...review, confidence: 0.79 }, plan, false), {
     code: 'reviewFinishInvalid',
   });
-  assert.throws(() => validateReview({ ...review, completionMarker: false }, plan, false), {
-    code: 'reviewFinishInvalid',
-  });
+  assert.throws(
+    () =>
+      validateReview(
+        { ...review, nextPlan: { ...input, revisionReason: 'More work' } },
+        plan,
+        false,
+      ),
+    { code: 'reviewFinishInvalid' },
+  );
   assert.throws(() => validateReview({ ...review, verdict: 'fail' }, plan, false), {
     code: 'reviewIncomplete',
   });
@@ -118,7 +124,6 @@ test('pass/fail continue both require a revision plan and do not require success
         acceptance: [],
         nextStep: { action: 'continue', instructions: 'Continue the work.' },
         nextPlan,
-        completionMarker: false,
       },
       plan,
       false,
@@ -130,7 +135,6 @@ test('pass/fail continue both require a revision plan and do not require success
         {
           ...review,
           nextStep: { action: 'continue', instructions: 'Continue the work.' },
-          completionMarker: false,
         },
         plan,
         false,
@@ -196,7 +200,7 @@ test('nested tool schemas and execution configuration remain bounded', () => {
   assert.deepEqual(commands.checks, []);
 });
 
-test('review completion messages remain bilingual and describe the independent marker', () => {
+test('review completion messages remain bilingual and describe the structured finish', () => {
   assert.equal(
     formatError('en', { code: 'reviewFinishInvalid' }),
     errorMessages.reviewFinishInvalid[0],
@@ -211,8 +215,8 @@ test('review completion messages remain bilingual and describe the independent m
 test('invalid finish faults stay redacted and visible in both locales', () => {
   let fault;
   try {
-    validateReview({ ...review, completionMarker: false }, plan, false);
-    assert.fail('A finish review without the marker must be rejected.');
+    validateReview({ ...review, confidence: 0.79 }, plan, false);
+    assert.fail('A finish review below the confidence threshold must be rejected.');
   } catch (error) {
     fault = redactError({
       ...toAppError(error),
@@ -244,7 +248,7 @@ test('invalid finish faults stay redacted and visible in both locales', () => {
         createElement(ExecutionEvidenceItem, { event }),
       ),
     );
-    assert.match(html, locale === 'en' ? /standalone TASK_COMPLETE/ : /TASK_COMPLETE 行/);
+    assert.match(html, locale === 'en' ? /omit nextPlan/ : /省略 nextPlan/);
     assert.match(html, /redacted/);
     assert.doesNotMatch(html, /private-token/);
     assert.match(html, /data-outcome="failed"/);

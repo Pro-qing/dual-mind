@@ -2,6 +2,21 @@
 
 [简体中文](../zh/development-log.md) · [Development guide](./development.md)
 
+## 2026-12-01 — Local 0.0.10 preparation
+
+- Set the extension manifest and both lockfile fields to 0.0.10. Check current source labels, release indexes, installation, packaging and changelogs in both languages. [Version notes](./release-notes-0.0.10.md)
+- Remove the completion marker from the real Webview fixture's Reviewer response to exercise the structured acceptance path. The first run stalled after selecting a task to delete. Wait for the task heading before opening the delete control.
+- The packaged extension and Webview bundles match the verified Reviewer candidate byte for byte, so the local `npm run check` results below apply to the same runtime. Check final types, lint, formatting and documentation at 0.0.10.
+- On VS Code 1.100.0, `npm test` passed 3 extension-host tests. `npm run test:ui` passed on rerun, with 130 Webview screenshots and 18 native sidebar checks.
+- `npm run package` produced `release/dual-mind-0.0.10.vsix`. Verify its manifest, bundled tools, archive and SHA-256 checksum. [Local delivery](./releasing.md#local-0010-delivery)
+
+## 2026-12-01 — Structured Reviewer acceptance
+
+- Finish from `submit_review` and verify the reviewed artifact fingerprint before recording acceptance. Keep a separate review correction count and pause after two invalid replies. Explicit continuation reuses the saved Reviewer stage and Worker evidence. Old checkpoints and histories remain readable.
+- Search both languages for review requirements, prompts, artifact fingerprints and recovery limits. Update the protocol, usage, architecture, tool errors, recovery guides and changelogs. Historical release and development notes retain the behavior of their versions. [Protocol](./protocol.md) · [Recovery guide](./execution-recovery.md)
+- On Ubuntu 20.04.6 x64 with Node.js 24.22.3, `npm run check` passed 22 environment tests, 7 tool tests and 358 local tests, with two Windows-only skips. Local mock servers exercised Chat Completions, Responses and Anthropic Messages, mixed correction errors, feedback, artifact changes and continuation from a legacy checkpoint. The original `feature0.0.10` checkpoint loaded at the paused Reviewer stage in a read-only check.
+- `npm test` passed all 3 extension-host tests on VS Code 1.100.0. `npm run package` produced `release/dual-mind-0.0.9-reviewer.vsix` with a verified manifest and bundled tools.
+
 ## 2026-12-01 — Windows task paths and drive-letter casing
 
 - Fix the path comparison reported in issue #1. Compare only the drive letter without regard to case on Windows and use the same rule for in-memory repository and storage locks. Retry uses the saved Git common directory to derive the original managed worktree location. The host continues to verify directory redirection, source boundaries and Git ownership.

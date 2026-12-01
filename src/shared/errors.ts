@@ -23,8 +23,8 @@ export const errorMessages = {
     '连续三批工具调用被拒绝，这些批次均未执行。请补充反馈或调整模型后继续。',
   ],
   reviewFinishInvalid: [
-    'A finish verdict requires pass, confidence of at least 0.8, and a standalone TASK_COMPLETE line. Correct the structured review.',
-    '完成验收须满足 pass、置信度不低于 0.8，并单独输出 TASK_COMPLETE 行。请修正结构化验收结论。',
+    'To finish, set verdict to pass and confidence to at least 0.8, and omit nextPlan.',
+    '完成验收时，verdict 须为 pass，置信度须不低于 0.8，且须省略 nextPlan。',
   ],
   reviewCorrectionExhausted: [
     'The structured review remained invalid after one correction. The task is paused for human guidance.',
@@ -251,8 +251,8 @@ export const errorMessages = {
     '检查期间文件发生变化，检查证据已失效。请继续执行以检查当前文件并重新验证。',
   ],
   reviewChanged: [
-    'Files changed during review. Previous check and review evidence is invalid. Continue to rework and recheck.',
-    '审查期间文件发生变化，之前的检查和审查证据已失效。请继续修改并重新检查。',
+    'The reviewed version could not be confirmed. Continue to review the current files.',
+    '无法确认文件仍是审查时的版本。请继续执行以重新审查当前文件。',
   ],
   persistenceFailed: [
     'Execution persistence failed; inspect the task directory before restarting.',

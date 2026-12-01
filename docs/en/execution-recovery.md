@@ -32,6 +32,8 @@ Editor attachments retain the snapshot captured at save or send time. Recovery u
 
 Nonzero commands, missing executables and ordinary file-tool failures still return tool results for the model to address. Command timeouts and output limits require confirmed process cleanup; uncertain cleanup blocks further execution.
 
+Reviewer gets one correction when it omits `submit_review` or submits an invalid review. After a second failure in the same review round and plan version, the run pauses with `reviewCorrectionExhausted` and retains the specific error in its history. **Continue** after this pause starts a new correction window at the saved Reviewer stage and reuses the Worker submission and evidence. This also applies to a paused run saved by an older version. Older checkpoints without a review correction count start at zero.
+
 Only requests with no valid stream event may retry transient network failures and HTTP 408, 425, ordinary 429, 500, 502, 503 and 504, for at most three requests. Default delays are one and two seconds; valid `Retry-After` values are respected. Requests and waits share the 120-second budget; a delay beyond the remaining budget never causes an early retry. Authentication, quota, certificate, parameter and protocol errors do not retry automatically. At most 8 KiB of error-body data is used for classification without forwarding the raw body. Waiting is cancellable and attempts are recorded. Retries do not replay tools or switch models. Once a valid stream event arrives, an interruption preserves public progress and waits for manual recovery; partial tool calls never execute.
 
 ## Processes, generations and evidence
@@ -40,7 +42,7 @@ Recovery rechecks workspace trust and binding, model settings, the environment, 
 
 Each recovery starts a new generation. Old model output, callbacks and handoffs cannot advance the new state. Cancellation persists operations that already happened; new execution waits for confirmed cleanup. Explicit user stops and persistence failures remain distinct causes.
 
-Recorded command outcomes remain in history when artifacts change. Reviewer judges the current artifacts and may request fresh Worker verification, but the host does not require criterion-linked fresh command evidence as an automatic acceptance gate. A change during review invalidates that reviewed snapshot and pauses completion. Recovery neither consumes another normal work round nor resets completed role calls or argument-correction counts.
+Recorded command outcomes remain in history when artifacts change. Reviewer judges the current artifacts and may request fresh Worker verification, but the host does not require criterion-linked fresh command evidence as an automatic acceptance gate. A change before acceptance invalidates the reviewed snapshot and pauses completion for another review. Recovery keeps the work round and the recorded role calls. An interruption preserves the current review correction count.
 
 Actual local and CI coverage is reported in the [development log](./development-log.md). Unrun platforms are not claimed as verified.
 

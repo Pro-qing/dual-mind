@@ -6,7 +6,7 @@
 
 **Current capabilities:** [worktrees, context summaries and artifact operations](./task-lifecycle.md), together with [tool-error handling](./tool-errors.md), were introduced in 0.0.6 with host and frontend support. [Scenes 30–34](./task-lifecycle-proposal.md) and [scenes 35–37](./tool-errors-proposal.md) retain their original approval and implementation records.
 
-**Source version 0.0.9 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.9.md)
+**Source version 0.0.10 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.10.md)
 
 ## Page state and error compatibility
 
@@ -107,7 +107,7 @@ Legacy task deletion retains the Git record, worktree and branch. New host opera
 
 Runs transition through preparing, planning, worker, checking, reviewer, answering, pausing, paused, stopping and the terminal statuses answered/stopped/completed/roundLimit/failed/interrupted. Answered indicates completion of a question reply, not acceptance. Paused runs occupy the workspace slot. Stop is acknowledged only after cancellation and command shutdown; host reload interrupts pending runs, and explicit restart creates a new execution ID without replaying prior calls. Active task edits and changes to the referenced connection URL/protocol/key are rejected by the host. Deleting an active task first stops it, removes its visible execution history, and retains the Git artifacts.
 
-`submit_plan` issues the initial plan, `finish_work` submits artifacts, and `submit_review` returns a structured `pass`/`fail` judgment with evidence, confidence, risk and next step. Plain text never substitutes for these tools. The host runs enabled additional checks and records their outcomes, but command failures, omitted criterion citations and Worker-reported unresolved items are review inputs rather than automatic acceptance gates. Reviewer has read-only tools and cannot run commands or mutate artifacts. Finishing requires `pass`, confidence of at least 0.8, no pending feedback, unchanged artifacts and a standalone `TASK_COMPLETE` marker in the final Reviewer response; continuing requires a complete next plan. Role histories are never joined. Explicit commit/merge uses separate host artifact operations, outside model tool permissions.
+`submit_plan` issues the initial plan, `finish_work` submits artifacts, and `submit_review` returns a structured `pass`/`fail` judgment with evidence, confidence, risk and next step. The tool call supplies the decision. The host runs enabled additional checks and records their outcomes. Command failures, omitted criterion citations and Worker-reported unresolved items inform the Reviewer. Reviewer uses read-only tools. To finish, submit `pass` with `nextStep.action: "finish"` and confidence of at least 0.8, and omit `nextPlan`. The host checks pending feedback and the reviewed artifact fingerprint before recording acceptance. A `continue` action requires a complete next plan. Each role has its own history. Users confirm commit and merge through host artifact operations.
 
 ## Task branch selection
 
@@ -123,7 +123,7 @@ ExecutionConfig adds optional customCommandsEnabled. When absent it is normalize
 
 TaskPlan contains host-assigned version, objective, requirements, steps, criteria and revisionReason. Criteria have stable id, description, verification (command/reading), evidence and reason; reading requires a reason. Plans allow up to 40 steps and 40 criteria. Revisions must explain changes and retain existing criterion IDs and verification methods.
 
-Worker `finish_work` includes summary, completedSteps, optional evidence and unresolved; the host adds planVersion and artifact revision. Reviewer `submit_review` includes `pass`/`fail`, risk, confidence, issues, evidence, reasoning, summary and nextStep. A `continue` action requires nextPlan. Command/check outcomes and criterion references inform the Reviewer but are not automatic approval gates. Finishing requires pass, confidence ≥ 0.8, no pending feedback, unchanged artifacts and the standalone completion marker.
+Worker `finish_work` includes `summary`, `completedSteps`, optional `evidence` and `unresolved`. The host adds `planVersion` and the artifact revision. Reviewer `submit_review` includes `pass`/`fail`, `risk`, `confidence`, `issues`, `evidence`, `reasoning`, `summary` and `nextStep`. An invalid review allows one correction per review round and plan version. A second invalid response pauses the run with `reviewCorrectionExhausted`. Read-only inspections preserve the review count.
 
 `unresolved` communicates Worker-reported blockers to Reviewer. Legacy `evidenceInvalid` records remain readable. No message envelope or storage version changes. Model/tool counters have no cumulative count limit; recovery retains them. Commands with unfinished tracked children return `backgroundIncomplete` and preserve `actualExitCode` for Reviewer assessment.
 

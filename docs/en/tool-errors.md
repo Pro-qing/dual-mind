@@ -26,6 +26,8 @@ Missing files, invalid paths, ordinary permission errors, launch failures, nonze
 
 Failure identity includes role/phase, tool, effective arguments, fault/exit reason and workspace fingerprint, excluding command display names. The third matching failure without progress pauses the run; unrelated read-only diagnostics do not reset counts. A successful identical call or changed arguments/relevant state starts a new failure count. Three consecutive rejected batches also pause.
 
+Review corrections have their own count per review round and plan version. A text-only response, a rejected batch containing `submit_review` or a semantically invalid review each uses one attempt. Read-only inspections preserve the count. A second failed review attempt pauses the run and keeps the underlying error in history.
+
 Pause reasons, counts and batch results persist in recovery. Users can inspect failures, add feedback and explicitly continue; continuation opens a correction window while retaining diagnostic counts. There is no cumulative limit on model exchanges or tool calls. Rejected/skipped calls remain counted. Summarization and reload/recovery retain counts and never replay completed tools. Task review-round, timeout, context and history limits remain independent.
 
 Compound commands retain native shell semantics: no injected `set -e` or pipefail, automatic splitting, or invented subcommand exit codes. Default timeout remains 180 seconds, accepting 10–900. The model decides how to adjust tools, arguments or the plan from explicit results.

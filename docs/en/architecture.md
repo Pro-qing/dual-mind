@@ -6,7 +6,7 @@
 
 **Current capabilities:** [worktrees, context summaries and artifact operations](./task-lifecycle.md), together with [tool-error handling](./tool-errors.md), were introduced in 0.0.6 with host and frontend support. [Scenes 30–34](./task-lifecycle-proposal.md) and [scenes 35–37](./tool-errors-proposal.md) retain their original approval and implementation records.
 
-**Source version 0.0.9 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.9.md)
+**Source version 0.0.10 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.10.md)
 
 ## Page navigation and structured errors
 
@@ -84,7 +84,7 @@ Discovery establishes access to the model-list endpoint only. Unsupported endpoi
 
 ## Execution in the development branch
 
-The host execution service owns one active run per workspace, independently of the Webview lifetime. It snapshots task/model/role/command configuration, uses the Git task workspace service, obtains a Reviewer plan and drives Reviewer plan → Worker implementation/verification → Reviewer acceptance rounds. Pair-style review uses pass/fail, risk, confidence, issues, evidence and next steps. The host validates review structure and finish protocol, including confidence ≥ 0.8, no pending feedback, unchanged artifact fingerprints and a standalone `TASK_COMPLETE` marker; criterion coverage and command IDs are Reviewer inputs, not automatic gates. Start, pause, continue, stop, restart and paused feedback are separate operations from local settings persistence.
+The host execution service owns one active run per workspace, independently of the Webview lifetime. It snapshots task/model/role/command configuration, uses the Git task workspace service, obtains a Reviewer plan and drives Reviewer plan → Worker implementation/verification → Reviewer acceptance rounds. Pair-style review uses pass/fail, risk, confidence, issues, evidence and next steps. The host validates `submit_review`. Finishing requires `pass + finish`, confidence ≥ 0.8 and no next plan. The host verifies the reviewed artifact fingerprint and checks for pending feedback before accepting the result. Criterion coverage and command IDs inform the Reviewer. Start, pause, continue, stop, restart and paused feedback are separate operations from local settings persistence.
 
 `src/providers/inference.ts` adapts streaming Chat Completions, Responses and Anthropic Messages with independent role histories and validated tool batches. Command Code uses the compatibility protocol with capability-aware model discovery. Reviewer planning, answering and review receive read-only file/record tools; only Worker receives mutating and shell-command tools. Saved command presets retain literal argv. Shell selection, per-run login environment capture and process cleanup are separate modules; see [Shell execution](./shell-execution.md).
 
@@ -126,7 +126,7 @@ The execution service uses preparing → planning → worker → checking (when 
 
 Models derive plans from requirements and relevant files; there is no language/project-type command detector. Reviewer keeps read-only file access and receives Worker command/check outcomes through recorded evidence. Worker handles project dependency preparation, inspection and verification, without obtaining Reviewer private conversation or protocol items. Reviewer handles user feedback; unhandled feedback blocks finishing.
 
-The host records actual command arguments, relative task directory, plan version, round, exit status, before/after artifact fingerprints and output. Full redacted output is stored in paged events; models read it using read_command_output pagination, so a shortened excerpt is not represented as complete evidence. Enabled additional custom checks run after every submission, but their outcomes are Reviewer inputs, not host-imposed pass/fail gates; legacy nonempty configurations stay enabled and disabled values are retained. The host still rejects artifact changes during review, pending feedback, malformed reviews, and finish responses without pass, confidence ≥ 0.8 and a standalone final `TASK_COMPLETE` marker.
+The host records actual command arguments, relative task directory, plan version, round, exit status, before/after artifact fingerprints and output. Full redacted output is stored in paged events; models read it using read_command_output pagination, so a shortened excerpt is not represented as complete evidence. Enabled additional custom checks run after every submission, but their outcomes are Reviewer inputs, not host-imposed pass/fail gates; legacy nonempty configurations stay enabled and disabled values are retained. The host discards stale reviews and pauses for a fresh review when the artifact fingerprint changes before acceptance.
 
 Reading review requires a reason for no command and concrete findings. Command-free tasks can complete independently. Commands require no systemd/cgroup probe and receive no memory or swap quota from the extension. Directory resolution rejects absolute paths, traversal and symlinks, but commands run with the user's permissions and this is not an OS sandbox. Phases have no cumulative model/tool call limit; command and error evidence retains output, history and redaction limits. Revisions retain acceptance IDs and verification methods to avoid silently weakening acceptance.
 

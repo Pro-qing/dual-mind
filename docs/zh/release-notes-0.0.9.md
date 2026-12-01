@@ -12,6 +12,6 @@
 
 ## 本地安装包
 
-本地安装包为 `release/dual-mind-0.0.9.vsix`，对应的校验文件为 `release/dual-mind-0.0.9.vsix.sha256`。[安装说明](./usage.md#安装本地-009-包)
+本地安装包为 `release/dual-mind-0.0.9.vsix`，对应的校验文件为 `release/dual-mind-0.0.9.vsix.sha256`。[交付记录](./releasing.md#009-本地交付)
 
 验证使用模拟模型和临时 Git 仓库，覆盖附件草稿保留、脱敏、快照复用和原生差异审查。[开发日志](./development-log.md)
