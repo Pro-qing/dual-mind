@@ -1,7 +1,7 @@
 import { type PythonProbeObserver } from './python';
 import { fatalToolFault } from './toolOutcomes';
 import { type RecoveryOperation } from './recovery';
-import { OperationError, type AppError } from '../shared/errors';
+import { OperationError, unknownCommandEvidence, type AppError } from '../shared/errors';
 import { type AgentPhase } from './contracts';
 import { randomUUID } from 'node:crypto';
 import type { TaskReader } from '../git/taskWorkspaces';
@@ -391,7 +391,7 @@ export async function tool(
     case 'read_command_output': {
       const output = a.outputs.get(args.id as string);
       if (output === undefined) {
-        throw new OperationError('evidenceInvalid');
+        throw unknownCommandEvidence([args.id as string], a.outputs.keys());
       }
       const offset = (args.offset as number) || 0;
       return {

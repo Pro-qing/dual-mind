@@ -12,10 +12,10 @@ import { OperationError, errorText, type AppError } from '../shared/errors';
 import {
   agentTools,
   validateTool,
-  toolArgumentError,
   validatePlan,
   validateSubmission,
   validateReview,
+  validateCommandCriteria,
   type AgentPhase,
 } from './contracts';
 import { randomUUID } from 'node:crypto';
@@ -467,28 +467,15 @@ export async function agent(
           throw new OperationError('completionOrder');
         }
         if (call.name === 'run_command') {
-          const ids = args.criterionIds as string[];
-          if (args.purpose === 'verify' && !ids.length) {
-            throw toolArgumentError(
-              call,
-              '$.criterionIds',
-              'at least one command criterion ID',
-              ids,
-            );
-          }
-          if (
-            ids.some(
-              (id) =>
-                !a.summary.plan?.criteria.some((c) => c.id === id && c.verification === 'command'),
-            )
-          ) {
-            throw toolArgumentError(
-              call,
-              '$.criterionIds',
-              'command criterion IDs from the current plan',
-              ids,
-            );
-          }
+          validateCommandCriteria(
+            call,
+            args.purpose as CommandEvidence['purpose'],
+            args.criterionIds as string[],
+            a.summary.plan,
+          );
+        }
+        if (call.name === 'finish_work') {
+          validateSubmission(args as unknown as WorkSubmission, a.summary.plan!, a.evidence);
         }
       } catch (error) {
         fault = this.cleanError(a, error);

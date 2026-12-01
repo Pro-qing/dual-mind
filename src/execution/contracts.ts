@@ -1,4 +1,4 @@
-import { OperationError } from '../shared/errors';
+import { OperationError, unknownCommandEvidence } from '../shared/errors';
 import type {
   Agent,
   PlanInput,
@@ -203,7 +203,7 @@ export function agentTools(phase: AgentPhase): ToolDefinition[] {
     {
       name: 'finish_work',
       description:
-        'Submit artifacts for Reviewer acceptance, not task completion. Cover all current criteria and reference host command IDs. unresolved must contain only blockers to completion; put scope notes and omitted optional checks in summary/evidence. Never omit real blockers.',
+        'Submit artifacts for Reviewer acceptance, not task completion. Cover all current criteria and cite only exact host-recorded command IDs; commandIds may be empty when no command output applies. unresolved must contain only blockers to completion; put scope notes and omitted optional checks in summary/evidence. Never omit real blockers.',
       parameters: object({
         summary: nonempty,
         completedSteps: array(nonempty),
@@ -235,6 +235,38 @@ export function toolArgumentError(
     expected,
     actual,
   });
+}
+export function validateCommandCriteria(
+  call: ToolCall,
+  purpose: CommandEvidence['purpose'],
+  ids: string[],
+  plan: TaskPlan | undefined,
+) {
+  const criteria = plan?.criteria ?? [];
+  const unknownIds = ids.filter((id) => !criteria.some((criterion) => criterion.id === id));
+  if (unknownIds.length) {
+    throw toolArgumentError(call, '$.criterionIds', 'criterion IDs from the current plan', ids);
+  }
+  if (purpose === 'verify' && !ids.length) {
+    throw toolArgumentError(
+      call,
+      '$.criterionIds',
+      'at least one criterion ID marked verification "command"; use purpose "explore" for read-only inspection',
+      ids,
+    );
+  }
+  const readingIds = ids.filter(
+    (id) => criteria.find((criterion) => criterion.id === id)?.verification === 'reading',
+  );
+  if (purpose === 'verify' && readingIds.length) {
+    const types = readingIds.map((id) => `${id} is marked "reading"`).join(', ');
+    throw toolArgumentError(
+      call,
+      '$.criterionIds',
+      `purpose "verify" requires criteria marked "command"; ${types}. Use purpose "explore" for read-only inspection, or verify a criterion marked "command"`,
+      ids,
+    );
+  }
 }
 function shapeIssue(
   value: unknown,
@@ -394,10 +426,18 @@ export function validatePlan(input: PlanInput, previous?: TaskPlan): TaskPlan {
 export function validateSubmission(
   submission: WorkSubmission,
   _plan: TaskPlan,
-  _commands: Map<string, CommandEvidence>,
+  commands: Map<string, CommandEvidence>,
 ) {
   if (!Array.isArray(submission.evidence) || submission.evidence.length > 40) {
     throw new OperationError('evidenceInvalid');
+  }
+  const unknownIds = [
+    ...new Set(
+      submission.evidence.flatMap((item) => item.commandIds).filter((id) => !commands.has(id)),
+    ),
+  ];
+  if (unknownIds.length) {
+    throw unknownCommandEvidence(unknownIds, commands.keys());
   }
 }
 export function validateReview(review: ReviewResult, plan: TaskPlan, feedback: boolean) {

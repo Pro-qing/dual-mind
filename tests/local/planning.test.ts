@@ -9,10 +9,17 @@ import {
   validateReview,
   validateSubmission,
   validateTool,
+  validateCommandCriteria,
 } from '../../src/execution/contracts';
 import { validateConfig } from '../../src/execution/records';
 import { acceptanceBlockers } from '../../src/shared/acceptance';
-import type { PlanInput, ReviewResult, RunEvent, WorkSubmission } from '../../src/shared/execution';
+import type {
+  CommandEvidence,
+  PlanInput,
+  ReviewResult,
+  RunEvent,
+  WorkSubmission,
+} from '../../src/shared/execution';
 import { ExecutionEvidenceItem } from '../../webview/src/Execution';
 import { UIContext, type UIContextValue } from '../../webview/src/context';
 
@@ -83,13 +90,63 @@ test('Worker submissions may omit per-criterion command citations', () => {
   validateSubmission(
     {
       ...submission,
-      evidence: [
-        { criterionId: 'not-in-plan', commandIds: ['unverified'], evidence: 'Observed output.' },
-      ],
+      evidence: [{ criterionId: 'not-in-plan', commandIds: [], evidence: 'Observed output.' }],
     },
     plan,
     new Map(),
   );
+  const commandId = 'host-recorded-command';
+  const commands = new Map([[commandId, {} as CommandEvidence]]);
+  validateSubmission(
+    {
+      ...submission,
+      evidence: [{ criterionId: 'safety', commandIds: [commandId], evidence: 'Observed output.' }],
+    },
+    plan,
+    commands,
+  );
+  assert.throws(
+    () =>
+      validateSubmission(
+        {
+          ...submission,
+          evidence: [
+            {
+              criterionId: 'safety',
+              commandIds: ['invented-command'],
+              evidence: 'Observed output.',
+            },
+          ],
+        },
+        plan,
+        commands,
+      ),
+    (error: unknown) => {
+      assert.equal((error as { code: string }).code, 'commandEvidenceUnknown');
+      assert.match((error as Error).message, /host-recorded-command/);
+      assert.match((error as Error).message, /invented-command/);
+      return true;
+    },
+  );
+});
+
+test('command purpose matches each acceptance criterion verification type', () => {
+  const call = { id: 'call-1', name: 'run_command', arguments: '{}' };
+  assert.doesNotThrow(() => validateCommandCriteria(call, 'explore', ['safety'], plan));
+  assert.throws(
+    () => validateCommandCriteria(call, 'verify', ['safety'], plan),
+    (error: unknown) => {
+      assert.equal((error as { code: string }).code, 'toolArgumentsInvalid');
+      assert.match((error as Error).message, /reading/);
+      assert.match((error as Error).message, /explore/);
+      return true;
+    },
+  );
+  const commandPlan = validatePlan({
+    ...input,
+    criteria: [{ ...input.criteria[0], verification: 'command', reason: '' }],
+  });
+  assert.doesNotThrow(() => validateCommandCriteria(call, 'verify', ['safety'], commandPlan));
 });
 
 test('Pair-style finish requires pass, confidence of at least 0.8 and no next plan', () => {

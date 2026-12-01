@@ -12,7 +12,7 @@ Results carry call, host operation and request IDs, structured faults, linked co
 
 ## Acceptance diagnostics
 
-`evidenceInvalid` and criterion/command-specific reasons remain readable for historical records. Current Pair-style review does not make criterion coverage, command-ID references or successful command status automatic acceptance gates. Structured tool faults still include a typed reason and relevant operation identifiers; feedback, recovery records and Debug use the same redacted diagnostic.
+`evidenceInvalid` and criterion/command-specific reasons remain readable for historical records. Pair-style review still leaves criterion coverage and command success to Reviewer judgment, while any supplied command ID must reference an output recorded by the host in that run. Unknown references are rejected before Reviewer acceptance and return exact available IDs for correction. Structured tool faults still include a typed reason and relevant operation identifiers; feedback, recovery records and Debug use the same redacted diagnostic.
 
 Worker may use `unresolved` to report blockers for Reviewer consideration; scope notes and omitted optional checks belong in `summary` or `evidence`. The host does not convert this list into automatic acceptance blockers. A failed `submit_review` marked “executed” means the host processed and refused that malformed or protocol-invalid submission, not that acceptance passed.
 

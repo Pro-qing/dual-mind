@@ -66,6 +66,8 @@ async function setup(
     fixedInitially?: boolean;
     holdReview?: boolean;
     badReviewer?: boolean;
+    invalidCommandReference?: boolean;
+    reviewerReadsCommandOutput?: boolean;
     badCheck?: boolean;
     mutateCheck?: boolean;
     switchDuringCheck?: boolean;
@@ -117,6 +119,7 @@ async function setup(
   let workerCalls = 0,
     reviewerCalls = 0;
   let reviewTurns = 0;
+  let invalidCommandReferenceInjected = false;
   const captured: { agent: string; body: Record<string, unknown> }[] = [];
   let release: (() => void) | undefined;
   const server = await modelServer((request, response) => {
@@ -296,6 +299,18 @@ async function setup(
         (options.autonomous && options.flip ? 1 : 0) -
         (options.badArguments && options.badArguments !== 'always' && count > 1 ? 1 : 0);
       const step = options.autonomous ? (workerStep - 1) % 3 : (workerStep - 1) % 2;
+      const injectInvalidCommandReference =
+        options.invalidCommandReference &&
+        agent === 'worker' &&
+        !invalidCommandReferenceInjected &&
+        step === (options.autonomous ? 2 : 1);
+      if (injectInvalidCommandReference) {
+        invalidCommandReferenceInjected = true;
+      }
+      const reviewerReadCommandOutput =
+        options.reviewerReadsCommandOutput && agent === 'reviewer' && !planning && count === 2;
+      const reviewerReadRecordedCommandOutput =
+        options.reviewerReadsCommandOutput && agent === 'reviewer' && !planning && count === 3;
       const userHandoff = messages
         .filter((m) => m.role === 'user')
         .map((m) => {
@@ -433,9 +448,18 @@ async function setup(
                             : { nextPlan: plan }),
                         }),
                       };
+      if (injectInvalidCommandReference && call.name === 'finish_work') {
+        const args = JSON.parse(call.arguments) as { evidence: { commandIds: string[] }[] };
+        args.evidence[0].commandIds = [...commandIds, 'invented-command-id'];
+        call.arguments = JSON.stringify(args);
+      }
       const id = `${agent}-${count}`;
-      let batch =
-        (options.badCheck && agent === 'worker') || invalidArguments
+      let batch = injectInvalidCommandReference
+        ? [
+            { id: `${id}-first`, name: 'list_files', arguments: '{}' },
+            { id, ...call },
+          ]
+        : (options.badCheck && agent === 'worker') || invalidArguments
           ? [
               {
                 id: `${id}-first`,
@@ -445,6 +469,28 @@ async function setup(
               { id, ...call },
             ]
           : [{ id, ...call }];
+      if (reviewerReadCommandOutput) {
+        batch = [
+          {
+            id,
+            name: 'read_command_output',
+            arguments: JSON.stringify({ id: 'legacy-unknown-command-id' }),
+          },
+        ];
+      } else if (reviewerReadRecordedCommandOutput) {
+        batch = [
+          {
+            id,
+            name: 'read_command_output',
+            arguments: JSON.stringify({
+              id:
+                handoff?.commands?.find(
+                  (command: { purpose: string }) => command.purpose === 'verify',
+                )?.id ?? 'missing-host-command-id',
+            }),
+          },
+        ];
+      }
       if (options.toolBehavior?.enabled && agent === (options.toolBehavior.agent ?? 'worker')) {
         const mode = options.toolBehavior.mode;
         if (mode === 'unknown') {
@@ -1108,6 +1154,48 @@ test('reading-only acceptance needs no command executable', async (t) => {
   assert.equal(h.records.runs[0].status, 'completed', h.records.runs[0].error);
   assert.equal(h.records.runs[0].round, 1);
   assert.equal(h.commands(), 0);
+});
+test('unknown command citations reject the batch and Reviewer can recover a malformed read ID', async (t) => {
+  const h = await setup(t, {
+    autonomous: true,
+    invalidCommandReference: true,
+    reviewerReadsCommandOutput: true,
+    approve: true,
+  });
+  await h.service.request({ kind: 'start', taskId: h.task.id });
+  await waitUntil(() => terminalStatuses.includes(h.records.runs[0].status));
+
+  const run = h.records.runs[0];
+  const events = await h.records.history(run.id);
+  assert.equal(run.status, 'completed', run.error);
+  assert.ok(
+    events.some(
+      (event) =>
+        event.tool?.tool === 'finish_work' && event.fault?.code === 'commandEvidenceUnknown',
+    ),
+  );
+  assert.ok(
+    events.some((event) => event.tool?.tool === 'list_files' && event.tool.status === 'skipped'),
+  );
+  const commandIds = new Set(
+    events.flatMap((event) => (event.detail?.type === 'command' ? [event.detail.command.id] : [])),
+  );
+  assert.ok(run.submission?.evidence[0].commandIds.length);
+  assert.ok(
+    run.submission?.evidence.every((item) => item.commandIds.every((id) => commandIds.has(id))),
+  );
+  const unknownRead = events.find(
+    (event) =>
+      event.tool?.tool === 'read_command_output' && event.fault?.code === 'commandEvidenceUnknown',
+  );
+  assert.ok(unknownRead);
+  assert.ok(
+    (unknownRead.fault?.params?.availableCommandIds as string).includes([...commandIds][0]),
+  );
+  assert.ok(
+    events.some((event) => event.tool?.tool === 'read_command_output' && !event.fault),
+    'Reviewer can retry with the exact host-recorded ID',
+  );
 });
 test('command launch failures remain structured evidence and cannot approve execution', async (t) => {
   const h = await setup(t, { autonomous: true, unavailable: true });

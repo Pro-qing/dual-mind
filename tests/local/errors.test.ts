@@ -6,6 +6,7 @@ import {
   formatError,
   errorText,
   OperationError,
+  unknownCommandEvidence,
   redactError,
   toAppError,
 } from '../../src/shared/errors';
@@ -68,6 +69,17 @@ test('error parameters and details redact secrets before size limits and preserv
     redactError({ code: 'operationFailed', details: 'a'.repeat(13000) }).details?.length,
     12000,
   );
+});
+
+test('unknown command references include exact available host IDs and remain bilingual', () => {
+  const error = unknownCommandEvidence(['invented-id'], ['host-id']);
+  const fault = toAppError(error);
+  assert.equal(fault.code, 'commandEvidenceUnknown');
+  assert.match(formatError('en', fault), /invented-id/);
+  assert.match(formatError('en', fault), /host-id/);
+  assert.match(formatError('zh-CN', fault), /invented-id/);
+  assert.match(formatError('zh-CN', fault), /host-id/);
+  assert.match(formatError('zh-CN', fault), /空数组/);
 });
 
 test('host error formatting redacts all saved connection keys and fails closed if storage cannot be read', async () => {

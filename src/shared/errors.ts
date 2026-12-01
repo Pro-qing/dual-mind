@@ -165,6 +165,10 @@ export const errorMessages = {
     'Evidence is missing, failed, stale or does not belong to the current plan and artifacts.',
     '验收证据缺失、失败、已过期，或不属于当前方案及成果版本。',
   ],
+  commandEvidenceUnknown: [
+    'Unknown command evidence reference(s): {commandIds}. Exact IDs recorded in this run (up to 20 most recent): {availableCommandIds}. Use an exact recorded ID; never reconstruct or substitute one. For a submission with no applicable command output, use an empty commandIds list.',
+    '命令证据引用不存在：{commandIds}。本次运行实际记录的 ID（最多列出最近 20 个）：{availableCommandIds}。请使用宿主记录的准确 ID，不要自行拼写或替换。提交内容没有适用命令输出时，commandIds 使用空数组。',
+  ],
   reviewIncomplete: [
     'Review needs a valid verdict, risk, confidence, findings, summary and next step. Continue requires a new executable plan.',
     '验收须包含有效结论、风险、置信度、问题、摘要和下一步；继续处理时须给出新的可执行方案。',
@@ -533,6 +537,21 @@ export class OperationError extends Error {
   ) {
     super(formatError('en', { code, params }));
   }
+}
+export function unknownCommandEvidence(
+  commandIds: readonly string[],
+  availableIds: Iterable<string>,
+): OperationError {
+  const ids = [...availableIds];
+  const recentIds = ids.slice(-20).reverse();
+  const omitted = ids.length - recentIds.length;
+  const availableCommandIds = recentIds.length
+    ? `${recentIds.join(', ')}${omitted ? ` (+${omitted} older IDs omitted)` : ''}`
+    : '(none recorded)';
+  return new OperationError('commandEvidenceUnknown', {
+    commandIds: commandIds.join(', '),
+    availableCommandIds,
+  });
 }
 /** Accept only supported wire fields; old string errors remain original details. */
 export function toAppError(error: unknown, fallback: FaultCode = 'operationFailed'): AppError {

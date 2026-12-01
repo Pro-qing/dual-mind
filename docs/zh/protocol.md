@@ -123,11 +123,11 @@ ExecutionConfig 新增可选 customCommandsEnabled；缺省按原命令数组是
 
 TaskPlan 包含宿主分配的 version、objective、requirements、steps、criteria 和 revisionReason。每个验收项包含稳定 id、description、verification（command／reading）、evidence 及 reason；reading 必须说明原因。方案最多 40 个步骤和 40 个验收项。修订必须说明原因并保留已有验收 ID 与验证方式。
 
-Worker 的 `finish_work` 包含 `summary`、`completedSteps`、可选的 `evidence` 和 `unresolved`。宿主补充 `planVersion` 与成果指纹。Reviewer 的 `submit_review` 包含 `pass`／`fail`、`risk`、`confidence`、`issues`、`evidence`、`reasoning`、`summary` 和 `nextStep`。同一审查轮次和方案版本允许一次自动纠正。第二次无效回复触发 `reviewCorrectionExhausted` 暂停，只读检查保留当前计数。
+Worker 的 `finish_work` 包含 `summary`、`completedSteps`、可选的 `evidence` 和 `unresolved`。宿主补充 `planVersion` 与成果指纹。已提供的 `commandIds` 必须与本次运行中宿主记录的命令输出 ID 完全一致；未知 ID 会在 Reviewer 验收前拒绝整个工具批次。空 `commandIds` 仍然有效，包括阅读型验收项；自由文本证据仍可使用。Reviewer 的 `submit_review` 包含 `pass`／`fail`、`risk`、`confidence`、`issues`、`evidence`、`reasoning`、`summary` 和 `nextStep`。同一审查轮次和方案版本允许一次自动纠正。第二次无效回复触发 `reviewCorrectionExhausted` 暂停，只读检查保留当前计数。
 
 `unresolved` 用于向 Reviewer 说明 Worker 报告的阻塞事项。旧 `evidenceInvalid` 记录继续可读；消息封装和存储版本保持兼容。模型／工具计数不设累计上限，恢复时保留。存在未完成且被跟踪的子进程时，命令返回 `backgroundIncomplete` 并保留 `actualExitCode`，供 Reviewer 判断。
 
-`run_command` 接收 name、command（shell 文本）、可选 cwd（默认 dot）、purpose（prepare／verify／explore）、criterionIds 和可选 timeoutSeconds（默认 180）。只有 Worker 获得此工具；规划／答疑保持只读。宿主填写证据 ID、agent、phase、planVersion（尚无方案时为 0），并记录 shell、指纹、输出及结果。Reviewer 可通过 `read_command_output` 读取既有结果，但不能发起验证命令。旧预设保留 program／args，缺少 agent 的历史命令按 Worker 解释。见[通用 shell 执行](./shell-execution.md)。
+`run_command` 接收 name、command（shell 文本）、可选 cwd（默认 dot）、purpose（prepare／verify／explore）、criterionIds 和可选 timeoutSeconds（默认 180）。Worker 用 `explore` 进行只读探索；只有方案中标记为 `command` 的验收项可以用于 `verify`。配对错误时，宿主诊断会指出验收项类型和正确操作。只有 Worker 获得此工具；规划／答疑保持只读。宿主填写证据 ID、agent、phase、planVersion（尚无方案时为 0），并记录 shell、指纹、输出及结果。Reviewer 可通过 `read_command_output` 读取既有结果，但不能发起验证命令。读取未知 ID 时，宿主返回可恢复提示和精确的已记录 ID，不会猜测或替换。旧预设保留 program／args，缺少 agent 的历史命令按 Worker 解释。见[通用 shell 执行](./shell-execution.md)。
 
 RunSummary 可选 plan、submission、review 保存当前展示所需内容。RunEvent 新增 plan／submission 种类及可选 detail 判别联合（plan、submission、review、command），完整历史保留各版本。旧字段及旧记录继续可读；planning 是新增可暂停阶段。各角色仅收到阶段允许的工具，完整工具批次的嵌套类型与限制先校验后执行。
 
