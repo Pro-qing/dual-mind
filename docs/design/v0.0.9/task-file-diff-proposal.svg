@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900">
+  <title>DualMind task file diff and artifact navigation</title>
+  <desc>The sidebar lists changes from the task baseline, a native read-only editor compares the two snapshots, and an editor title action returns to the task artifact panel.</desc>
+  <style>
+    text { font: 16px 'Noto Sans CJK SC', sans-serif; fill: #e4e7eb; }
+    .title { font-size: 27px; font-weight: 700; }
+    .label { font-size: 18px; font-weight: 700; }
+    .muted { fill: #acb3bd; font-size: 14px; }
+    .source { font: 16px monospace; fill: #d3dfec; }
+    .accent { fill: #9ed1ff; }
+    .panel { fill: #22252a; stroke: #424850; }
+    .editor { fill: #191c21; stroke: #424850; }
+  </style>
+  <rect width="1440" height="900" fill="#17191d"/>
+  <text x="82" y="95" class="title">逐文件查看任务成果</text>
+  <text x="82" y="132" class="muted">从固定任务基点比较工作目录 · 包含任务提交和未提交修改</text>
+  <rect x="82" y="178" width="346" height="601" rx="10" class="panel"/>
+  <text x="107" y="220" class="label">任务成果</text>
+  <text x="107" y="260" class="muted">基点  5ce614a</text>
+  <text x="107" y="320" class="label">▾  任务差异</text>
+  <text x="302" y="320" class="accent">刷新预览</text>
+  <rect x="100" y="346" width="310" height="43" rx="5" fill="#263f56"/>
+  <text x="112" y="373" class="source">M  src/import.ts</text>
+  <text x="112" y="420" class="source">A  tests/import.test.ts</text>
+  <text x="112" y="466" class="source">M  saved-example.png</text>
+  <text x="144" y="490" class="muted">二进制文件</text>
+  <path d="M106 546H405" stroke="#424850"/>
+  <text x="107" y="590" class="accent">提交任务修改</text>
+  <text x="107" y="632" class="accent">合入目标分支</text>
+  <rect x="452" y="178" width="906" height="601" rx="10" class="editor"/>
+  <path d="M452 238H1358M905 238V779" stroke="#424850"/>
+  <text x="476" y="215" class="label">import.ts · 任务差异</text>
+  <rect x="1184" y="189" width="154" height="37" rx="5" fill="#303842" stroke="#647384"/>
+  <text x="1203" y="214">打开任务成果</text>
+  <text x="481" y="272" class="muted">固定基点 · 只读</text>
+  <text x="929" y="272" class="muted">任务工作目录快照 · 只读</text>
+  <rect x="453" y="321" width="451" height="38" fill="#472b31"/>
+  <rect x="906" y="321" width="451" height="38" fill="#244439"/>
+  <text x="481" y="346" class="source">24  return { rows };</text>
+  <text x="929" y="346" class="source">24  return { rows, warnings };</text>
+  <text x="481" y="389" class="source">25 }</text>
+  <text x="929" y="389" class="source">25 }</text>
+  <text x="82" y="832" class="muted">从标题栏返回该任务的成果面板，使用现有确认流程按任务合入。</text>
+</svg>

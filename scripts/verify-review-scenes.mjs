@@ -123,7 +123,12 @@ export async function verifyReviewScenes({
     );
     await f.locator('.artifact-panel .artifact-facts').waitFor();
     await f.getByRole('button', { name: 'Task artifacts', exact: true }).click();
-    await click(f, 'Tools, checks and review evidence');
+    await f
+      .locator('.chat-toolbar')
+      .getByRole('button', {
+        name: /^(Tools, checks and review evidence|Restore evidence panel)$/,
+      })
+      .click();
     await f
       .locator('.evidence-list')
       .getByRole('button', { name: 'Expand all requests', exact: true })

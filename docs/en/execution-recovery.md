@@ -24,6 +24,8 @@ Operations distinguish pending, started, succeeded, failed and unknown. A crash 
 
 Normal pauses retain in-memory history. Failure recovery rebuilds public context from the plan, artifacts, evidence, unresolved operations and recent operation summaries. The read-only `read_operation` tool paginates older records; `read_command_output` retains full command output access. Protocol switches do not concatenate raw protocol histories. Credentials, raw environment values, private reasoning and encrypted reasoning are excluded from recovery files and the UI. The separate 512 KiB serialized-request guard still applies. Role summaries are synced and referenced by recovery checkpoints before memory replacement. Reload validates role and hash and combines the summary with public operations; recognized model context errors allow bounded compaction before continuing. See [task lifecycle](./task-lifecycle.md).
 
+Editor attachments retain the snapshot captured at save or send time. Recovery uses the initial run's task snapshot and the journaled user requests for pending or interrupted chat. An active modification request can restore its saved attachment when resuming Worker or Reviewer.
+
 ## Errors and retries
 
 Nonzero commands, missing executables and ordinary file-tool failures still return tool results for the model to address. Command timeouts and output limits require confirmed process cleanup; uncertain cleanup blocks further execution.

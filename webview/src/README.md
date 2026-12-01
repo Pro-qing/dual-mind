@@ -23,3 +23,7 @@ Scenes 38–40 were approved November 25, 2026 and integrated with live VS Code 
 `RequestGroups.tsx` renders the shared request/role accordion, backed by pure grouping in `requestGrouping.ts`. `RunDetail.tsx` supports current pass/fail and legacy review records. `TaskLifecyclePanels` owns exclusive context/artifact visibility without unmounting either panel.
 
 `RequestGroups.tsx` 渲染共用的请求／角色折叠组，`requestGrouping.ts` 提供纯数据归组。`RunDetail.tsx` 同时支持当前 pass／fail 与旧审查记录。`TaskLifecyclePanels` 控制上下文／成果互斥显示，切换不卸载内部面板。
+
+`EditorAttachment.tsx` shares capture, replacement, removal and expandable attachment previews across task forms and chat. `TaskFileDiffs.tsx` uses host-provided paths and tokens to open native diffs from the artifacts panel.
+
+`EditorAttachment.tsx` 为任务表单和聊天提供共用的附加、替换、移除和展开预览。`TaskFileDiffs.tsx` 在成果面板用宿主返回的路径和令牌打开原生差异视图。

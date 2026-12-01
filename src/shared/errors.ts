@@ -47,6 +47,30 @@ export const errorMessages = {
     'Files, branches or operation state changed after preview. Refresh and review the current state.',
     '预览后的文件、分支或操作状态已变化，请刷新并核对当前状态。',
   ],
+  editorContextUnavailable: [
+    'Open a text file in this trusted local project or its task worktree, then attach it.',
+    '请在可信本地项目或对应任务工作树中打开文本文件，再进行附加。',
+  ],
+  editorContextChanged: [
+    'The editor changed while attaching. Attach the current content again.',
+    '附加时编辑器内容已变化，请重新附加。',
+  ],
+  editorContextTooLarge: [
+    'Editor context exceeds 16 KiB. Select a smaller range and attach it again.',
+    '编辑器上下文超过 16 KiB，请缩小选区后重新附加。',
+  ],
+  editorContextInvalid: [
+    'The editor attachment is invalid. Remove it or attach it again.',
+    '编辑器附件无效，请移除或重新附加。',
+  ],
+  editorDiffUnavailable: [
+    'This file does not have a supported text diff.',
+    '此文件无法打开文本差异。',
+  ],
+  editorDiffLimit: [
+    'Close an open task diff before opening another one.',
+    '请先关闭一个已打开的任务差异，再打开新的差异。',
+  ],
   artifactUnsafe: [
     'This workspace contains files or repositories that cannot be preserved safely within the supported limits. Nothing will be cleaned up.',
     '工作树含无法在支持范围内安全保存的文件或仓库，清理已阻止。',

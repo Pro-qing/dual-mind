@@ -8,13 +8,21 @@ import { TaskWorkspaces } from './git/taskWorkspaces';
 import { ExecutionService } from './execution/service';
 import { RunRecords } from './execution/records';
 import { LocalCommands } from './execution/commands';
-import type { ExecutionAction, ExecutionUpdate, RunEvent } from './shared/execution';
+import {
+  terminalStatuses,
+  type ExecutionAction,
+  type ExecutionUpdate,
+  type RunEvent,
+} from './shared/execution';
 import { ModelQueryError } from './providers/models';
 import { t } from './shared/i18n';
 import { ViewChannel } from './core/viewChannel';
+import { EditorContextCapture } from './editor/context';
+import { EditorDiffDocuments } from './editor/diffDocuments';
 import { chooseWorkbenchView } from './shared/viewState';
 import {
   resolveLocale,
+  type AppSnapshot,
   type ErrorCode,
   type HostMessage,
   type LanguageSetting,
@@ -41,12 +49,14 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
   private readonly store: LocalStore;
   private readonly models: ModelQueries;
   private readonly taskWorkspaces: TaskWorkspaces;
+  private readonly editorContext: EditorContextCapture;
+  private readonly editorDiffs = new EditorDiffDocuments();
   readonly execution: ExecutionService;
   private readonly changes = new vscode.EventEmitter<void>();
   readonly onChanged = this.changes.event;
   private updateTimer?: ReturnType<typeof setTimeout>;
   private pendingEvents: RunEvent[] = [];
-  private navigationRequest?: { id: string; taskId?: string; newTask?: boolean };
+  private navigationRequest?: AppSnapshot['navigationRequest'];
   constructor(private readonly context: vscode.ExtensionContext) {
     this.savedViewState = context.workspaceState.get(viewStateKey);
     this.store = new LocalStore({
@@ -83,6 +93,7 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
         context.storageUri?.scheme === 'file' ? context.storageUri.fsPath : undefined,
       taskExists: async (id) => (await this.store.snapshot()).tasks.some((task) => task.id === id),
     });
+    this.editorContext = new EditorContextCapture(this.taskWorkspaces, this.store);
     this.execution = new ExecutionService(
       this.store,
       this.taskWorkspaces,
@@ -169,12 +180,12 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
     const fault = await this.store.publicError(error);
     void vscode.window.showErrorMessage(errorText(locale, fault));
   }
-  navigate(taskId?: string, newTask = false): Promise<void> {
+  navigate(taskId?: string, newTask = false, artifacts?: true): Promise<void> {
     const navigate = async () => {
       if (taskId) {
         await this.store.dispatch({ kind: 'task.select', id: taskId });
       }
-      this.navigationRequest = { id: randomUUID(), taskId, newTask };
+      this.navigationRequest = { id: randomUUID(), taskId, newTask, artifacts };
       await this.open();
       await this.sendSnapshot();
       this.changes.fire();
@@ -182,6 +193,9 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
     const pending = this.navigationTail.then(navigate, navigate);
     this.navigationTail = pending.catch(() => undefined);
     return pending;
+  }
+  async openEditorArtifacts(resource: unknown): Promise<void> {
+    await this.navigate(this.editorDiffs.taskFor(resource), false, true);
   }
   /** Host-only Git preparation; execution owns when this is called. */
   async prepareTaskWorkspace(taskId: string) {
@@ -393,7 +407,40 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
       }
       try {
         const action = message.action as ExecutionAction;
-        if (action.kind === 'git.openMerge') {
+        if (action.kind === 'editor.capture') {
+          const editorContext = await this.editorContext.capture(action.taskId);
+          await post({
+            type: 'execution.result',
+            requestId: message.requestId,
+            result: { state: this.execution.snapshot(), editorContext },
+          });
+          return;
+        }
+        if (action.kind === 'editor.diff.files') {
+          this.assertDiffReady();
+          const taskFileChanges = await this.taskWorkspaces.artifacts.fileChanges(action.taskId);
+          this.assertDiffReady();
+          await post({
+            type: 'execution.result',
+            requestId: message.requestId,
+            result: { state: this.execution.snapshot(), taskFileChanges },
+          });
+          return;
+        }
+        if (action.kind === 'editor.diff') {
+          this.assertDiffReady();
+          const diff = await this.taskWorkspaces.artifacts.fileDiff(
+            action.taskId,
+            action.path,
+            action.token,
+          );
+          if (!source.active) {
+            return;
+          }
+          this.assertDiffReady();
+          const label = t(resolveLocale(getLanguage(), vscode.env.language), 'editorTaskDiffs');
+          await this.editorDiffs.open(action.taskId, diff, `${diff.file.path} · ${label}`);
+        } else if (action.kind === 'git.openMerge') {
           const directory = await this.taskWorkspaces.artifacts.mergeDirectory(
             action.taskId,
             action.operationId,
@@ -423,7 +470,9 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
           await vscode.languages.setTextDocumentLanguage(document, 'diff');
           await vscode.window.showTextDocument(document, { preview: true });
         }
-        const result = ['openDirectory', 'preview', 'git.openMerge'].includes(action.kind)
+        const result = ['openDirectory', 'preview', 'git.openMerge', 'editor.diff'].includes(
+          action.kind,
+        )
           ? { state: this.execution.snapshot() }
           : await this.execution.request(action);
         if ('createdTaskId' in result && typeof result.createdTaskId === 'string') {
@@ -541,6 +590,15 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
       });
     }
   }
+  private assertDiffReady(): void {
+    const state = this.execution.snapshot();
+    if (
+      state.gitOperationTaskId ||
+      state.runs.some((run) => !terminalStatuses.includes(run.status))
+    ) {
+      throw new OperationError('artifactBusy');
+    }
+  }
   dispose(): void {
     for (const finish of this.viewWaiters) {
       finish(new OperationError('workbenchClosed'));
@@ -549,6 +607,8 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
     this.changes.dispose();
     clearTimeout(this.updateTimer);
     this.models.dispose();
+    this.editorContext.dispose();
+    this.editorDiffs.dispose();
     this.releaseView();
   }
 }

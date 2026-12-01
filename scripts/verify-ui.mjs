@@ -776,6 +776,20 @@ async function validateInterface() {
     'Keep this 原始指令.',
   );
   await f.getByRole('button', { name: /^Back to (?:task|home)$/ }).click();
+  await page.keyboard.press('Control+p');
+  const quickOpen = page.locator('.quick-input-widget input');
+  await quickOpen.fill('fixture.txt');
+  await page
+    .locator('.quick-input-list .monaco-list-row')
+    .filter({ hasText: 'fixture.txt' })
+    .first()
+    .click();
+  const projectEditor = page.locator('.editor-instance .monaco-editor').first();
+  await projectEditor.locator('.view-line').filter({ hasText: 'Isolated UI fixture.' }).click();
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.insertText(`Editor context sample ${testKey}\n`);
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.press('Shift+End');
   await click(f, 'New task');
   await f.getByLabel('Task name', { exact: false }).fill('Persistent UI task');
   await f
@@ -794,12 +808,36 @@ async function validateInterface() {
   await screenshot(page, f, 'en-task-model-selection');
   await f.getByRole('combobox', { name: 'Worker Model ID', exact: true }).press('Escape');
   await f.getByRole('dialog').waitFor();
+  await click(f, 'Attach editor context');
+  const editorDraft = f.getByRole('dialog').locator('.editor-context-details');
+  await editorDraft.locator('summary').getByText('fixture.txt:1', { exact: true }).waitFor();
+  await editorDraft.locator('summary').click();
+  assert.equal(await editorDraft.locator('pre').innerText(), 'Editor context sample [redacted]');
+  assert.equal(await editorDraft.getByText('Includes unsaved changes').count(), 1);
+  await screenshot(page, f, 'en-editor-context-attachment');
+  await projectEditor.locator('.view-line').filter({ hasText: 'Isolated UI fixture.' }).click();
+  await click(f, 'Replace attachment');
+  await editorDraft.locator('summary').getByText('fixture.txt:1–3', { exact: true }).waitFor();
+  assert.match(
+    await editorDraft.locator('pre').textContent(),
+    /\[redacted\]\nIsolated UI fixture\./,
+  );
+  await click(f, 'Remove attachment');
+  assert.equal(await editorDraft.count(), 0);
+  await projectEditor.locator('.view-line').filter({ hasText: 'Isolated UI fixture.' }).click();
+  await page.keyboard.press('Control+Home');
+  await page.keyboard.press('Shift+End');
+  await click(f, 'Attach editor context');
+  await editorDraft.locator('summary').getByText('fixture.txt:1', { exact: true }).waitFor();
   await screenshot(page, f, 'en-new-task');
   await click(f, 'Create task');
   await f.getByRole('dialog').waitFor({ state: 'hidden' });
   await f.getByRole('heading', { name: 'Persistent UI task', exact: true }).waitFor();
   assert.equal(await f.locator('.task-list').count(), 0);
   assert.equal(inferenceRequests.length, 0);
+  await page.locator('.tab.active .label-name').filter({ hasText: 'fixture.txt' }).click();
+  await command(page, 'File: Revert File');
+  await projectEditor.locator('.view-line').filter({ hasText: 'Isolated UI fixture.' }).waitFor();
   await click(f, 'Back to home');
   assert.equal(await f.locator('.agent-grid').count(), 0);
   await screenshot(page, f, 'en-task-home');
@@ -829,6 +867,11 @@ async function validateInterface() {
   await f.getByRole('heading', { name: 'Persistent UI task', exact: true }).waitFor();
   await f.getByRole('button', { name: '设置', exact: true }).first().waitFor();
   await click(f, '编辑任务');
+  await f
+    .getByRole('dialog')
+    .locator('.editor-context-details')
+    .getByText('fixture.txt:1')
+    .waitFor();
   assert.equal(
     await f.getByRole('combobox', { name: 'Worker（执行者） 模型 ID', exact: true }).inputValue(),
     'example-model-alpha',
@@ -1003,6 +1046,14 @@ async function validateInterface() {
   await f.getByRole('status').filter({ hasText: 'Completed — acceptance passed' }).waitFor();
   assert.equal(workerTurns, 6);
   assert.equal(reviewTurns, 3);
+  const initialEditorRequests = inferenceRequests.filter((request) =>
+    JSON.stringify(request.body).includes('Editor context sample [redacted]'),
+  );
+  assert.ok(initialEditorRequests.some((request) => request.worker));
+  assert.ok(initialEditorRequests.some((request) => !request.worker));
+  assert.ok(
+    initialEditorRequests.every((request) => !JSON.stringify(request.body).includes(testKey)),
+  );
   await f.locator('.process-message').first().waitFor();
   assert.ok(!(await f.locator('.chat-messages').innerText()).includes('reviewer-private-state'));
   const requirementCard = f.locator('[data-message-id^="requirements:initial:"]');
@@ -1513,7 +1564,9 @@ async function validateInterface() {
     const requestOffset = inferenceRequests.length;
     // Two transient Responses failures after manually fixing the Reviewer account.
     recoveryFault = agent === 'reviewer' ? { agent, remaining: 2, status: 503 } : undefined;
-    await click(f, 'Continue execution');
+    const continueButton = f.getByRole('button', { name: 'Continue execution', exact: true });
+    await continueButton.press('Enter');
+    await continueButton.waitFor({ state: 'hidden' });
     if (agent === 'reviewer') {
       await f
         .locator('.chat-activity')
@@ -1548,6 +1601,38 @@ async function validateInterface() {
     .locator('.artifact-panel .artifact-facts dd')
     .first()
     .innerText();
+  const readingResult = 'reading-result.txt';
+  await f.locator('.task-file-diffs summary').click();
+  const resultDiff = f
+    .locator('.task-file-diffs')
+    .getByRole('button', { name: readingResult, exact: true });
+  await resultDiff.waitFor();
+  assert.equal(await readFile(join(lifecycleDirectory, readingResult), 'utf8'), 'fixed');
+  await writeFile(join(lifecycleDirectory, readingResult), 'changed after preview');
+  await resultDiff.click();
+  await f.locator('.task-file-diffs [data-error-code="artifactChanged"]').waitFor();
+  await writeFile(join(lifecycleDirectory, readingResult), 'fixed');
+  await click(f, 'Refresh file changes');
+  await sidebarWidth(page, 480);
+  await resultDiff.click();
+  const nativeDiff = page.locator('.monaco-diff-editor:visible');
+  await nativeDiff.waitFor();
+  const modifiedLine = nativeDiff.locator('.editor.modified .view-line', { hasText: 'fixed' });
+  await modifiedLine.click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('x');
+  assert.equal(await modifiedLine.innerText(), 'fixed');
+  assert.equal(await readFile(join(lifecycleDirectory, readingResult), 'utf8'), 'fixed');
+  await screenshot(page, f, 'en-native-task-file-diff');
+  await click(f, 'Back to home');
+  await f.getByRole('button', { name: 'Reading acceptance task', exact: true }).waitFor();
+  await page
+    .locator('.editor-actions')
+    .getByRole('button', { name: /Open Task Artifacts/ })
+    .click();
+  await f.getByRole('heading', { name: 'Reading acceptance task', exact: true }).waitFor();
+  await f.locator('.artifact-panel .artifact-facts').waitFor();
+  await sidebarWidth(page, 1200);
   await screenshot(page, f, 'en-artifacts-ready');
   await click(f, 'Commit task changes');
   await f
@@ -1557,11 +1642,23 @@ async function validateInterface() {
   await screenshot(page, f, 'en-artifact-commit');
   await f.getByRole('dialog').getByRole('button', { name: 'Confirm', exact: true }).click();
   await f.getByRole('dialog').waitFor({ state: 'hidden' });
+  await f.locator('.artifact-panel').getByText('Committed', { exact: true }).waitFor();
+  await sidebarWidth(page, 480);
+  await f.locator('.task-file-diffs summary').click();
+  const diffTabs = page.locator('.tab .label-name').filter({ hasText: readingResult });
+  assert.equal(await diffTabs.count(), 1);
+  await resultDiff.click();
+  await diffTabs.nth(1).waitFor();
+  await nativeDiff.locator('.view-line').filter({ hasText: 'fixed' }).waitFor();
+  await assert.rejects(readFile(join(workspace, readingResult), 'utf8'), { code: 'ENOENT' });
+  await sidebarWidth(page, 1200);
   await click(f, 'Merge into target branch');
+  await assert.rejects(readFile(join(workspace, readingResult), 'utf8'), { code: 'ENOENT' });
   await screenshot(page, f, 'en-artifact-merge');
   await f.getByRole('dialog').getByRole('button', { name: 'Confirm', exact: true }).click();
   await f.getByRole('dialog').waitFor({ state: 'hidden' });
   await f.getByText('Integrated; verify target', { exact: true }).waitFor();
+  assert.equal(await readFile(join(workspace, readingResult), 'utf8'), 'fixed');
   await writeFile(
     join(lifecycleDirectory, 'saved-ui-note.txt'),
     'Retain this untracked user file.',
@@ -1723,6 +1820,7 @@ async function validateInterface() {
           'Default High Contrast Light',
         ],
         lifecycleArtifactsPassed: true,
+        editorIntegrationPassed: true,
         contextWindowSettingsPassed: true,
         savedArtifactRestorePassed: true,
         readingAcceptancePassed: true,

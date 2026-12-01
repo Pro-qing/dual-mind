@@ -6,7 +6,7 @@
 
 **Current capabilities:** [worktrees, context summaries and artifact operations](./task-lifecycle.md), together with [tool-error handling](./tool-errors.md), were introduced in 0.0.6 with host and frontend support. [Scenes 30–34](./task-lifecycle-proposal.md) and [scenes 35–37](./tool-errors-proposal.md) retain their original approval and implementation records.
 
-**Source version: 0.0.8 · Locally prepared; awaiting manual publication by the maintainer.** Recorded November 25, 2026. See the [0.0.8 version notes](./release-notes-0.0.8.md) for features, validation and artifacts. Historical versions, design archives and validation records retain their meaning.
+**Source version 0.0.9 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.9.md)
 
 ## Page navigation and structured errors
 
@@ -30,13 +30,13 @@ src/shared/       Message types, bilingual UI strings and Reviewer definitions
 src/providers/    Model discovery and streaming inference adapters
 src/execution/    Modular run state machine, role turns, recovery and records (see README)
 src/git/          Task worktree service and role-scoped file access
-src/editor/       Reserved for context collection and result application
+src/editor/       Host-side editor context capture and native diff documents
 webview/src/      React workbench, settings, forms, bridge and responsive styles
 resources/        Packaged PNG icon and archived branding source
 scripts/          Build, checks, local tests and actual Webview verification
 tests/local/     Store and React interaction tests
 tests/            VS Code extension-host tests
-docs/design/v*/  40 SVG/PNG pairs by development version (all 40 approved)
+docs/design/v*/  42 approved SVG/PNG pairs by development version
 docs/en/          English documentation
 docs/zh/          中文文档
 .github/          Compatibility CI and collaboration templates
@@ -57,6 +57,8 @@ docs/zh/          中文文档
 | Unsaved forms, dialogs and example preview                                 | React memory; examples never enter stored task data                                              |
 
 The store serializes writes within a host to prevent rapid mutations from losing state. It validates stored version/shape and reports unsupported data without overwriting it. The host acknowledges an operation after persistence, then returns a fresh snapshot. A failed save leaves the form available for retry.
+
+The editor module reads trusted local text buffers, validates and redacts attachments, and owns the read-only diff documents. The task store and conversation records persist optional attachments. The Git artifact service validates worktree binding and file changes against the saved task baseline. [Editor module](../../src/editor/README.md)
 
 Task creation captures one Reviewer role's name, purpose, instructions and language. Edits to an existing task preserve this snapshot. Built-in overrides are separate per language; custom content has an `original` language marker and is never translated automatically. Worker has a fixed general implementation role. Deleting a preset leaves snapshots intact. Deleting a connection removes its secret, clears matching defaults, and leaves referencing tasks available for rebinding.
 

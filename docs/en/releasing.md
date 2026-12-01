@@ -2,21 +2,25 @@
 
 [简体中文](../zh/releasing.md) · [Documentation](./README.md)
 
-**Source version: 0.0.8 · Locally prepared; awaiting manual publication by the maintainer.** Recorded November 25, 2026. See the [0.0.8 version notes](./release-notes-0.0.8.md) for features, validation and artifacts. Historical versions, design archives and validation records retain their meaning.
+**Source version 0.0.9 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.9.md)
 
-## 0.0.8 manual-publication delivery
+## Local 0.0.9 delivery
 
-Version 0.0.8 includes the provider adapters, Pair-style review, approved interface and theme changes developed after the original 0.0.7 tag. This preparation changes only project versions/documentation; runtime source matches the validated `0.0.7-review-ui` candidate. See [0.0.8 notes](./release-notes-0.0.8.md) for checks and reused evidence.
+Version 0.0.9 packages the approved editor attachment and task diff features. The local delivery includes `release/dual-mind-0.0.9.vsix` and its SHA-256 checksum. [Validation record](./development-log.md)
 
-Deliver `release/dual-mind-0.0.8.vsix`, `dual-mind-0.0.8.vsix.sha256` and `dual-mind-0.0.8-build.json`. At the maintainer’s subsequent request, archive the current work in a bilingual Git commit, create local annotated tag `v0.0.8`, and rebuild from that clean commit. The build record identifies the exact commit, tag object, source/package hashes and actual checks. Packaged README/changelog links are pinned to `v0.0.8`.
+```bash
+(cd release && sha256sum --check dual-mind-0.0.9.vsix.sha256)
+```
 
-For manual publication, push the commit and verify its CI, then push the existing local `v0.0.8` tag so packaged documentation links resolve. If source changes again, revalidate and prepare the corresponding artifact. Upload the same verified VSIX to GitHub Release and Marketplace using the workflow below and record actual publication times. The version notes provide bilingual release text. Local archiving and packaging do not install, push or publish.
+## Historical local 0.0.8 delivery
+
+Version 0.0.8 includes the provider adapters, Pair-style review, approved interface and theme changes developed after the original 0.0.7 tag. Its runtime source matches the validated `0.0.7-review-ui` candidate. [0.0.8 notes](./release-notes-0.0.8.md)
+
+The 0.0.8 archive includes a bilingual commit, an annotated local `v0.0.8` tag, `release/dual-mind-0.0.8.vsix`, its SHA-256 checksum and `dual-mind-0.0.8-build.json`. The build record identifies the exact commit, tag object, source and package hashes, and checks. Packaged README and changelog links use `v0.0.8`.
 
 ```bash
 (cd release && sha256sum --check dual-mind-0.0.8.vsix.sha256)
 ```
-
-The 0.0.7 and older entries below retain their original preparation context.
 
 ## Historical local 0.0.7 delivery
 
@@ -105,7 +109,7 @@ From the clean checkout of the new tag, load nvm and install locked dependencies
 
 `npm run package` rebuilds the extension host and Webview. `DUAL_MIND_RELEASE_REF` fixes packaged README/changelog links to the new tag. The output is `release/dual-mind-<version>.vsix`; running packaging again for that version overwrites the local file. Keep release candidates and downloaded verification copies in separate locations. Generated bundles, validation screenshots, VSIX files and checksum files remain ignored by Git; the product image `resources/screenshots/dualmind-workbench.png` is tracked and included in the package.
 
-Inspect the VSIX manifest for Publisher `Pro-qing`, ID `dual-mind`, the chosen new version, the Preview flag, and the PNG icon. For the current distribution policy, it remains a regular Marketplace-channel package. Verify inclusion of the MIT license, third-party notices, bilingual metadata/docs, host/frontend bundles, and all 40 archived SVG/PNG pairs (all approved) in their version directories, the product screenshot, and rg/fd/jq executables with upstream licenses. Design approval and runtime verification are recorded separately. The source JPEG, development sources, tests, credentials and source maps must be absent.
+Inspect the VSIX manifest for Publisher `Pro-qing`, ID `dual-mind`, the chosen new version, the Preview flag, and the PNG icon. For the current distribution policy, it remains a regular Marketplace-channel package. Verify inclusion of the MIT license, third-party notices, bilingual metadata and docs, host and frontend bundles, all approved SVG/PNG pairs in their version directories, the product screenshot, and rg/fd/jq executables with upstream licenses. Record design approval and runtime verification. Check the archive for excluded source assets, development sources, tests, credentials and source maps. [Design archive](../design/README.md)
 
 Install the package in an isolated user profile/extensions directory. Verify the icon, identity/version, workbench, both languages, task creation/saving and reload recovery. Keep only the intended extension identity enabled in that profile.
 

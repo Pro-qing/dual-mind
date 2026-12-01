@@ -14,9 +14,9 @@ import * as path from 'node:path';
 import type { GitStrategy, RepositoryInfo } from '../shared/model';
 import type { StateStorage } from '../core/store';
 import { GitProcess, GitTaskError } from './process';
+import { taskFileLimit } from '../shared/editor';
 
 export const taskGitStorageKey = 'dualMind.git.workspaces.v1';
-const fileLimit = 2 * 1024 * 1024;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export type { TaskGitWorkspace } from '../shared/execution';
 import type { TaskGitWorkspace } from '../shared/execution';
@@ -188,6 +188,17 @@ export class TaskWorkspaces {
       fail('workspaceUnsupported', 'Task storage must be outside the source repository.');
     }
     return { repository, commonDir, storage: resolvedStorage };
+  }
+  async editorProject(taskId?: string): Promise<string> {
+    return (await this.source(taskId)).repository;
+  }
+  async editorTaskDirectory(taskId: string): Promise<string> {
+    const record = await this.registered(taskId);
+    if (record.lifecycle === 'cleaned') {
+      throw new OperationError('workspaceArchived');
+    }
+    await this.verify({ ...record, headCommit: undefined });
+    return record.directory;
   }
   private registry(): Registry {
     const data = this.ports.state.get<Registry>(taskGitStorageKey, { version: 1, entries: [] });
@@ -949,7 +960,7 @@ export class TaskWorkspaces {
           if (!stat.isFile() || stat.nlink > 1) {
             fail('invalidPath', 'Only regular task files are readable.');
           }
-          const buffer = Buffer.alloc(fileLimit + 1);
+          const buffer = Buffer.alloc(taskFileLimit + 1);
           let length = 0;
           while (length < buffer.length) {
             const { bytesRead } = await file.read(buffer, length, buffer.length - length, length);
@@ -958,7 +969,7 @@ export class TaskWorkspaces {
             }
             length += bytesRead;
           }
-          if (length > fileLimit) {
+          if (length > taskFileLimit) {
             fail('outputTooLarge', 'Task file exceeds 2 MiB; no partial contents were returned.');
           }
           return buffer.subarray(0, length).toString('utf8');
@@ -988,7 +999,7 @@ export class TaskWorkspaces {
       ...reader,
       writeFile: async (relative: string, contents: string) => {
         await guard();
-        if (typeof contents !== 'string' || Buffer.byteLength(contents) > fileLimit) {
+        if (typeof contents !== 'string' || Buffer.byteLength(contents) > taskFileLimit) {
           fail('outputTooLarge', 'Task writes are limited to 2 MiB.');
         }
         const target = await safePath(relative, true);

@@ -19,6 +19,7 @@ import {
   resolveLocale,
 } from '../shared/model';
 import { reviewerPresets } from '../shared/roles';
+import { editorContextData, redactEditorContext } from '../editor/contextData';
 
 export const globalStorageKey = 'dualMind.local.global.v1';
 export const workspaceStorageKey = 'dualMind.local.workspace.v1';
@@ -98,6 +99,7 @@ function roleText(value: unknown): RoleText {
 }
 function taskInput(value: unknown): TaskInput {
   const v = object(value);
+  const editorContext = editorContextData(v.editorContext);
   if (typeof v.maxRounds !== 'number' || !Number.isSafeInteger(v.maxRounds) || v.maxRounds <= 0) {
     throw new StoreError('invalidRounds');
   }
@@ -137,6 +139,7 @@ function taskInput(value: unknown): TaskInput {
     ...bindings(v),
     name: string(v.name, true, 200, true),
     requirements: string(v.requirements),
+    ...(editorContext ? { editorContext } : {}),
     roleId: id(v.roleId),
     maxRounds: v.maxRounds,
   };
@@ -368,13 +371,22 @@ export class LocalStore {
   async publicText(text: string): Promise<string> {
     return this.serialize(async () => {
       const { global } = this.read();
-      const keys = await Promise.all(
-        global.connections.map((c) => this.ports.secrets.get(secretKey(c.id))),
-      );
-      return redactText(
-        text,
-        keys.filter((key): key is string => Boolean(key)),
-      );
+      return redactText(text, await this.connectionSecrets(global));
+    });
+  }
+  private async connectionSecrets(global: GlobalData): Promise<string[]> {
+    const keys = await Promise.all(
+      global.connections.map((connection) => this.ports.secrets.get(secretKey(connection.id))),
+    );
+    return keys.filter((key): key is string => Boolean(key));
+  }
+  async publicEditorContext(value: unknown) {
+    if (value === undefined) {
+      return undefined;
+    }
+    return this.serialize(async () => {
+      const { global } = this.read();
+      return redactEditorContext(value, await this.connectionSecrets(global));
     });
   }
   /** Sanitize errors in the host without exposing credential values to callers. */
@@ -493,6 +505,14 @@ export class LocalStore {
       const fields = {
         name: input.name,
         requirements: input.requirements,
+        ...(input.editorContext
+          ? {
+              editorContext: redactEditorContext(
+                input.editorContext,
+                await this.connectionSecrets(global),
+              ),
+            }
+          : {}),
         worker: input.worker,
         reviewer: input.reviewer,
         maxRounds: input.maxRounds,
@@ -556,11 +576,19 @@ export class LocalStore {
             throw new StoreError('notFound');
           }
           validateBindings(action.input, existing);
-          const { name, requirements, worker, reviewer, maxRounds } = action.input;
+          const { name, requirements, worker, reviewer, maxRounds, editorContext } = action.input;
           const git = action.input.git ?? existing?.git;
           const input = {
             name,
             requirements,
+            ...(editorContext
+              ? {
+                  editorContext: redactEditorContext(
+                    editorContext,
+                    await this.connectionSecrets(global),
+                  ),
+                }
+              : {}),
             worker,
             reviewer,
             maxRounds,

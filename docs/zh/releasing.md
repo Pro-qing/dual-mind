@@ -2,21 +2,25 @@
 
 [English](../en/releasing.md) · [文档索引](./README.md)
 
-**当前源码版本：0.0.8 · 本地已准备，待维护者手动发布。** 记录日期：2026-11-25。功能、验证与制品见[0.0.8 版本说明](./release-notes-0.0.8.md)。历史版本、设计归档和验证记录保留原意。
+**当前源码版本 0.0.9 · 2026-12-01 在本地准备。** [版本说明](./release-notes-0.0.9.md)
 
-## 0.0.8 手动发布交付
+## 0.0.9 本地交付
 
-当前 0.0.8 汇总 0.0.7 标签之后完成的模型适配、Pair 式审查、已审核界面和主题修订。版本准备只更新项目版本及文档，运行源码与已验证的 `0.0.7-review-ui` 候选一致；检查及证据复用见[0.0.8 说明](./release-notes-0.0.8.md)。
+0.0.9 包含已审核的编辑器附件和任务差异功能。本地交付 `release/dual-mind-0.0.9.vsix` 及 SHA-256 校验文件。[验证记录](./development-log.md)
 
-交付文件为 `release/dual-mind-0.0.8.vsix`、`dual-mind-0.0.8.vsix.sha256` 和 `dual-mind-0.0.8-build.json`。按维护者后续要求，将当前成果归档为双语 Git 提交，创建本地附注标签 `v0.0.8`，并从该干净提交重新打包。构建记录保存精确提交、标签对象、源码／制品摘要与实际检查；包内 README／更新日志链接固定到 `v0.0.8`。
+```bash
+(cd release && sha256sum --check dual-mind-0.0.9.vsix.sha256)
+```
 
-维护者手动发布时，推送该提交并核对对应 CI，再推送已有的本地 `v0.0.8` 标签，使包内文档链接可访问；若源码再次变化，重新验证并准备对应制品。然后按下方流程将同一个已校验 VSIX 上传到 GitHub Release 和 Marketplace，记录实际发布时间。版本说明可直接作为本次双语发布文案。本地归档和打包不执行安装、推送或公开发布。
+## 0.0.8 历史本地交付
+
+0.0.8 汇总了 0.0.7 标签之后完成的模型适配、Pair 式审查、已审核界面和主题修订。运行源码与已验证的 `0.0.7-review-ui` 候选一致。[0.0.8 版本说明](./release-notes-0.0.8.md)
+
+0.0.8 的归档包括双语提交、本地附注标签 `v0.0.8`、`release/dual-mind-0.0.8.vsix`、SHA-256 校验文件及 `dual-mind-0.0.8-build.json`。构建记录保存精确提交、标签对象、源码和制品摘要及实际检查。包内 README 和更新日志链接指向 `v0.0.8`。
 
 ```bash
 (cd release && sha256sum --check dual-mind-0.0.8.vsix.sha256)
 ```
-
-以下 0.0.7 及更早记录保留原始发布准备语境。
 
 ## 0.0.7 历史本地交付
 
@@ -105,7 +109,7 @@ VSCODE_TEST_VERSION=stable npm test
 
 `npm run package` 会重建扩展宿主与 Webview，`DUAL_MIND_RELEASE_REF` 将包内 README／更新日志链接固定到新标签。产物路径为 `release/dual-mind-<version>.vsix`，再次打包同一版本会覆盖本地文件；候选包和重新下载的验证副本应分别存放。构建产物、验证截图、VSIX 和校验文件继续由 Git 忽略；用于产品介绍的 `resources/screenshots/dualmind-workbench.png` 已提交并随包提供。
 
-检查 VSIX 清单中的 Publisher `Pro-qing`、ID `dual-mind`、所选新版本、Preview 标记和 PNG 图标。按当前分发约定继续使用 Marketplace 普通通道。检查 MIT 许可、第三方声明、双语元信息／文档、宿主／前端及按版本目录组织的全部 40 组 SVG／PNG（全部已审核）、产品截图及 rg／fd／jq 可执行文件与上游许可证。设计审核与运行验证分别记录。源 JPEG、开发源码、测试、凭据和 source map 不应出现。
+检查 VSIX 清单中的 Publisher `Pro-qing`、ID `dual-mind`、所选新版本、Preview 标记和 PNG 图标。按当前分发约定继续使用 Marketplace 普通通道。核对 MIT 许可、第三方声明、双语元信息和文档、宿主与前端构建、按版本归档的已审核 SVG／PNG、产品截图及 rg／fd／jq 可执行文件与上游许可证。记录设计审核与运行验证。检查归档中的排除项，包括源图、开发源码、测试、凭据和 source map。[设计归档](../design/README.md)
 
 在隔离用户配置／扩展目录中安装包，验证图标、身份／版本、工作台、两种语言、任务创建／保存及重载恢复。该配置只启用目标扩展身份。
 

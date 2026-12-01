@@ -12,6 +12,7 @@ import { modelServer } from './modelServer';
 import { GitProcess } from '../../src/git/process';
 import { TaskWorkspaces } from '../../src/git/taskWorkspaces';
 import { OperationError } from '../../src/shared/errors';
+import type { EditorContext } from '../../src/shared/editor';
 import { ExecutionService } from '../../src/execution/service';
 import { Inference } from '../../src/providers/inference';
 import { RunRecords, validateConfig } from '../../src/execution/records';
@@ -68,6 +69,7 @@ async function setup(
     python?: PythonDiscovery;
     badArguments?: 'once' | 'always' | 'json';
     streamSecret?: string;
+    editorContext?: EditorContext;
     failure?: {
       agent: 'worker' | 'reviewer';
       phase?: 'planning' | 'answering' | 'reviewer';
@@ -591,6 +593,7 @@ async function setup(
     input: taskInput({
       git: options.git,
       requirements: 'Change file.txt to fixed.',
+      editorContext: options.editorContext,
       worker: { connectionId: worker, model: 'worker-model' },
       reviewer: { connectionId: reviewer, model: 'reviewer-model' },
       maxRounds: options.approve || options.unavailable ? 1 : 3,
@@ -1604,20 +1607,47 @@ test('recovering interrupted answers handles the saved user messages exactly onc
     at: 3,
     enabled: false,
   };
-  const h = await setup(t, { failure, readingOnly: true });
+  const editorContext: EditorContext = {
+    source: 'project',
+    path: 'file.txt',
+    startLine: 1,
+    endLine: 1,
+    dirty: true,
+    text: 'initial editor snapshot',
+  };
+  const h = await setup(t, { failure, readingOnly: true, editorContext });
+  assert.equal(h.captured.length, 0);
   await h.service.request({ kind: 'start', taskId: h.task.id });
   await waitUntil(() => h.service.snapshot().runs[0].status === 'completed');
+  assert.match(JSON.stringify(h.captured[0].body), /initial editor snapshot/);
+  assert.match(
+    JSON.stringify(h.captured.find((request) => request.agent === 'worker')?.body),
+    /initial editor snapshot/,
+  );
+  const initial = await h.records.conversation(h.task.id);
+  assert.deepEqual(
+    initial.requests?.find((request) => request.id.startsWith('initial:'))?.editorContext,
+    editorContext,
+  );
   failure.enabled = true;
   const messageId = randomUUID();
-  await h.service.request({
-    kind: 'message.send',
+  const message = {
+    kind: 'message.send' as const,
     taskId: h.task.id,
     messageId,
     text: 'Explain the result',
-  });
+    editorContext: { ...editorContext, text: 'original queued snapshot test-secret-reviewer' },
+  };
+  await h.service.request(message);
   await waitUntil(() => h.service.snapshot().runs[0].status === 'failed');
   const failed = h.service.snapshot().runs[0];
   assert.equal(failed.recovery?.phase, 'answering');
+  await h.service.request(message);
+  await assert.rejects(h.service.request({ ...message, editorContext }), {
+    code: 'messageConflict',
+  });
+  await writeFile(join(h.repo, 'file.txt'), 'changed editor content after attachment');
+  const requestOffset = h.captured.length;
   failure.enabled = false;
   await h.service.request({ kind: 'resume', runId: failed.id });
   await waitUntil(() => terminalStatuses.includes(h.service.snapshot().runs[0].status));
@@ -1625,7 +1655,14 @@ test('recovering interrupted answers handles the saved user messages exactly onc
   assert.equal(h.service.snapshot().runs[0].id, failed.id);
   const messages = await h.records.messages(h.task.id);
   assert.equal(messages.find((m) => m.id === messageId)?.status, 'handled');
+  assert.equal(
+    messages.find((m) => m.id === messageId)?.editorContext?.text,
+    'original queued snapshot [redacted]',
+  );
   assert.equal(messages.filter((m) => m.kind === 'answer').length, 1);
+  const recovered = JSON.stringify(h.captured[requestOffset].body);
+  assert.match(recovered, /original queued snapshot \[redacted\]/);
+  assert.doesNotMatch(recovered, /test-secret-reviewer|changed editor content after attachment/);
 });
 test('artifact changes while failed require a new Reviewer plan and fresh Worker artifacts', async (t) => {
   const failure = { agent: 'reviewer' as const, at: 2, enabled: true };

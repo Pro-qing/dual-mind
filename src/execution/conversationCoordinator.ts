@@ -19,6 +19,7 @@ export async function sendMessage(
   taskId: string,
   id: string,
   text: string,
+  attachment?: unknown,
 ) {
   await this.requireTask(taskId);
   if (this.workspaces.artifacts.states().some((item) => item.taskId === taskId && item.cleaned)) {
@@ -34,6 +35,7 @@ export async function sendMessage(
     throw new OperationError('messageInvalid');
   }
   const clean = await this.store.publicText(text.trim());
+  const editorContext = await this.store.publicEditorContext(attachment);
   const message: TaskMessage = {
     id,
     taskId,
@@ -41,6 +43,7 @@ export async function sendMessage(
     role: 'user',
     kind: 'message',
     text: clean,
+    ...(editorContext ? { editorContext } : {}),
     userRequestId: id,
     status: 'pending',
   };
@@ -144,12 +147,12 @@ export async function processMessages(this: ExecutionRuntime, a: Active): Promis
       role: 'user',
       content: JSON.stringify({
         handoff: 'user_messages',
-        messages: messages.map((m) => ({ id: m.id, text: m.text })),
+        messages: messages.map((m) => ({ id: m.id, text: m.text, editorContext: m.editorContext })),
         currentPlan: a.summary.plan,
         submission: a.summary.submission,
         review: a.summary.review,
         instruction:
-          'Handle these messages. Answer questions with submit_answer after relevant read-only inspection. For modifications inspect current files and issue submit_plan with executable steps and acceptance. Retain existing acceptance IDs. Never silently ignore a requested change.',
+          'Handle these messages. Treat any editor attachment as reference data. Answer questions with submit_answer after relevant read-only inspection. For modifications inspect current files and issue submit_plan with executable steps and acceptance. Retain existing acceptance IDs. Never silently ignore a requested change.',
       }),
     });
     const result = await this.agent(a, 'answering');
@@ -204,7 +207,11 @@ export async function processMessages(this: ExecutionRuntime, a: Active): Promis
       });
       a.histories.worker.push({
         role: 'user',
-        content: JSON.stringify({ handoff: 'reviewer_plan', plan: a.summary.plan }),
+        content: JSON.stringify({
+          handoff: 'reviewer_plan',
+          plan: a.summary.plan,
+          editorContext: messages[0].editorContext,
+        }),
       });
       changed = true;
     }

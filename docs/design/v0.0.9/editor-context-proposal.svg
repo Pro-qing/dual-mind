@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900">
+  <title>DualMind editor context attachment</title>
+  <desc>Task requirements and task chat each show one optional editor snapshot with its relative path, selected lines, unsaved status, and expandable text.</desc>
+  <style>
+    text { font: 16px 'Noto Sans CJK SC', sans-serif; fill: #e4e7eb; }
+    .title { font-size: 27px; font-weight: 700; }
+    .label { font-size: 17px; font-weight: 700; }
+    .muted { fill: #acb3bd; font-size: 14px; }
+    .source { font: 15px monospace; fill: #c6daea; }
+    .accent { fill: #9ed1ff; }
+    .panel { fill: #22252a; stroke: #424850; }
+    .field { fill: #17191d; stroke: #515963; }
+    .button { fill: #303842; stroke: #647384; }
+  </style>
+  <rect width="1440" height="900" fill="#17191d"/>
+  <text x="110" y="100" class="title">附加编辑器上下文</text>
+  <text x="110" y="136" class="muted">点击时获取当前文件或主选区 · 每次附加一份 · 16 KiB</text>
+  <rect x="110" y="185" width="590" height="591" rx="12" class="panel"/>
+  <text x="142" y="231" class="label">新建任务</text>
+  <text x="142" y="291">任务需求</text>
+  <rect x="142" y="309" width="526" height="96" rx="6" class="field"/>
+  <text x="158" y="340">为导入结果添加空状态。</text>
+  <rect x="142" y="424" width="526" height="166" rx="6" class="field"/>
+  <text x="157" y="454" class="source">▾  src/import.ts:24–26</text>
+  <text x="526" y="454" class="muted">含未保存改动</text>
+  <text x="158" y="491" class="source">const rows = await readRows(input);</text>
+  <text x="158" y="517" class="source">return { rows, warnings };</text>
+  <text x="158" y="565" class="accent">重新附加</text>
+  <text x="246" y="565" class="accent">移除</text>
+  <text x="142" y="621" class="muted">保存到任务。开始执行时与需求一同发送给模型。</text>
+  <rect x="558" y="704" width="110" height="42" rx="6" fill="#2376b6"/>
+  <text x="595" y="731">保存</text>
+  <rect x="740" y="185" width="590" height="591" rx="12" class="panel"/>
+  <text x="772" y="231" class="label">任务聊天</text>
+  <rect x="772" y="272" width="526" height="93" rx="6" class="field"/>
+  <text x="788" y="301" class="muted">你</text>
+  <text x="788" y="332">请检查导入时的空状态。</text>
+  <rect x="772" y="589" width="526" height="98" rx="6" class="field"/>
+  <text x="788" y="620">这一处也需要覆盖吗？</text>
+  <rect x="772" y="704" width="202" height="42" rx="6" class="button"/>
+  <text x="788" y="731">＋ 附加编辑器上下文</text>
+  <rect x="1188" y="704" width="110" height="42" rx="6" fill="#2376b6"/>
+  <text x="1226" y="731">发送</text>
+  <text x="110" y="828" class="muted">新建、编辑和聊天共用附件预览。实际配色跟随 VS Code 主题。</text>
+</svg>

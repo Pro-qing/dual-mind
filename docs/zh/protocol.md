@@ -6,7 +6,7 @@
 
 **当前功能：**[工作树、上下文摘要与成果收尾](./task-lifecycle.md)及[工具错误处理](./tool-errors.md)的宿主与前端自 0.0.6 起提供。[场景 30–34](./task-lifecycle-proposal.md)与[场景 35–37](./tool-errors-proposal.md)保留原审核和实现记录。
 
-**当前源码版本：0.0.8 · 本地已准备，待维护者手动发布。** 记录日期：2026-11-25。功能、验证与制品见[0.0.8 版本说明](./release-notes-0.0.8.md)。历史版本、设计归档和验证记录保留原意。
+**当前源码版本 0.0.9 · 2026-12-01 在本地准备。** [版本说明](./release-notes-0.0.9.md)
 
 ## 页面状态与错误兼容
 
@@ -149,6 +149,13 @@ RunSummary 可选 plan、submission、review 保存当前展示所需内容。Ru
 `RunSummary` 增加可选 `kind: conversation | execution`、`previousRunId` 与 `sourceMessageIds`。`answering` 可暂停，`answered` 为纯答复终态，不能当作验收通过；旧运行省略 kind 时仍作为执行。原来的执行、历史和配置接口保持兼容。新增 `messageInvalid`、`messageConflict`、`continuationUnavailable`、`conversationUnavailable` 使用统一双语错误表。
 
 `submit_answer` 参数为非空 `answer`，仅在消息处理阶段提供；同一工具批次不能混用两个完成工具。该阶段也可提交完整 `submit_plan`，活动方案修订仍须保留验收项并说明原因。模型处理历史继续按角色隔离；公开交接包含原始需求、用户补充、上次方案／成果／验收和真实命令信息，旧命令记录不得验证新运行成果。
+
+## 编辑器集成
+
+- `editor.capture` 接受可选 `taskId` 并返回 `editorContext`。宿主确定可信本地编辑器，并校验文件属于项目或绑定工作树。返回值包含 `source`、相对 `path`、从 1 开始的 `startLine` 和 `endLine`、`dirty` 及不超过 16 KiB UTF-8 的脱敏 `text`。
+- `task.save` 接受可选 `input.editorContext`，`message.send` 接受可选 `editorContext`。同一消息 UUID 重试时，脱敏文本和附件必须一致。`TaskMessage` 和 `RequestSummary` 携带可选附件。初始请求取运行元数据，聊天请求取已记入日志的消息。旧记录没有附件。
+- `editor.diff.files` 接受 `taskId`，返回 `taskFileChanges: {token, files}`。每项含相对 `path`、变更 `status` 及可选的 `previousPath` 或 `unavailable` 原因。`editor.diff` 接受对应的 `taskId`、`path` 和 `token`。宿主复查任务绑定和差异令牌，再打开固定的只读文档。文件正文留在 VS Code 编辑器中。修改成果仍使用已有操作令牌及确认流程。
+- 编辑器标题栏操作通过宿主的差异文档登记确定任务。带有 `artifacts: true` 的一次性 `navigationRequest` 选中对应任务并展开成果面板。
 
 ## 原生 shell 命令
 

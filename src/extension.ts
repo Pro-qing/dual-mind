@@ -24,6 +24,9 @@ export function activate(context: vscode.ExtensionContext): void {
       handle(() => workbench.navigate(id)),
     ),
     vscode.commands.registerCommand('dualMind.openWorkbench', () => handle(() => workbench.open())),
+    vscode.commands.registerCommand('dualMind.openTaskArtifacts', (resource: unknown) =>
+      handle(() => workbench.openEditorArtifacts(resource)),
+    ),
     vscode.commands.registerCommand('dualMind.showStatus', () => {
       void vscode.window.showInformationMessage(
         t(resolveLocale(getLanguage(), vscode.env.language), 'statusReady'),

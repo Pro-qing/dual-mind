@@ -1668,6 +1668,40 @@ label > textarea {
 .chat-text {
   white-space: pre-wrap;
 }
+.editor-attachment {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.chat-composer .editor-attachment {
+  margin-top: 6px;
+}
+.editor-attachment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.editor-context-details {
+  margin-block: 4px;
+  padding: 4px 6px;
+  border: 1px solid var(--dm-line);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.editor-context-details summary {
+  cursor: pointer;
+}
+.editor-context-details small {
+  margin-inline-start: 6px;
+  color: var(--dm-muted);
+}
+.editor-context-details pre {
+  margin: 6px 0 0;
+  max-height: min(120px, 24vh);
+  overflow: auto;
+  white-space: pre-wrap;
+}
 .chat-message .plan-card,
 .chat-message .handoff-card {
   background: transparent;
@@ -2440,6 +2474,19 @@ body {
 }
 .artifact-panel li,
 .saved-artifact li {
+  overflow-wrap: anywhere;
+}
+.task-file-diffs summary {
+  cursor: pointer;
+}
+.task-file-diffs ul {
+  margin: 6px 0;
+  padding-inline-start: 16px;
+}
+.task-file-diffs li button {
+  max-width: 100%;
+  text-align: start;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 .context-role {

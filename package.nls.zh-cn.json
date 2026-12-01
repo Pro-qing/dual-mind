@@ -9,5 +9,6 @@
   "tasksView": "工作台",
   "newTaskCommand": "新建任务",
   "selectTaskCommand": "选择任务",
+  "openTaskArtifacts": "打开任务成果",
   "alignPanelCenter": "终端仅占编辑器区域"
 }

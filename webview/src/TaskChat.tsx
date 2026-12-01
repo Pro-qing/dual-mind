@@ -14,6 +14,8 @@ import { useUI } from './context';
 import { ExecutionDetailView } from './RunDetail';
 import { ExecutionEvidenceItem } from './Execution';
 import { ErrorNotice } from './ErrorNotice';
+import { EditorAttachment, EditorContextDetails } from './EditorAttachment';
+import type { EditorContext } from '../../src/shared/editor';
 
 function mergeMessages(
   current: TaskMessage[],
@@ -49,7 +51,7 @@ export function TaskChat({
   preview = false,
   visible = true,
 }: {
-  task: Pick<TaskDraft, 'id' | 'requirements' | 'createdAt'>;
+  task: Pick<TaskDraft, 'id' | 'requirements' | 'createdAt' | 'editorContext'>;
   preview?: boolean;
   visible?: boolean;
 }) {
@@ -77,8 +79,12 @@ export function TaskChat({
   const [before, setBefore] = useState<string>();
   const [error, setError] = useState<AppError>();
   const [text, setText] = useState('');
+  const [editorContext, setEditorContext] = useState<EditorContext>();
+  const [capturing, setCapturing] = useState(false);
   const [sending, setSending] = useState(false);
-  const sendId = useRef<{ text: string; id: string } | undefined>(undefined);
+  const sendId = useRef<{ text: string; editorContext?: EditorContext; id: string } | undefined>(
+    undefined,
+  );
   const [newMessages, setNewMessages] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
@@ -467,11 +473,11 @@ export function TaskChat({
     setPanelMode('open');
   };
   const send = async () => {
-    if (sending || !text.trim() || preview) {
+    if (sending || capturing || !text.trim() || preview) {
       return;
     }
-    if (sendId.current?.text !== text) {
-      sendId.current = { text, id: crypto.randomUUID() };
+    if (sendId.current?.text !== text || sendId.current.editorContext !== editorContext) {
+      sendId.current = { text, editorContext, id: crypto.randomUUID() };
     }
     const value = sendId.current;
     setSending(true);
@@ -482,8 +488,10 @@ export function TaskChat({
         taskId: task.id,
         messageId: value.id,
         text: value.text,
+        ...(value.editorContext ? { editorContext: value.editorContext } : {}),
       });
       setText((current) => (current === value.text ? '' : current));
+      setEditorContext(undefined);
       sendId.current = undefined;
       const result = await execute({ kind: 'conversation', taskId: task.id, includeProcess: true });
       if (result.conversation) {
@@ -601,6 +609,7 @@ export function TaskChat({
               {...messageSize('requirements')}
             >
               <p className="chat-text">{task.requirements}</p>
+              {task.editorContext && <EditorContextDetails context={task.editorContext} />}
             </ChatCard>
           )}
           {preview && (
@@ -637,6 +646,9 @@ export function TaskChat({
                   {...messageSize(`requirements:${request.id}`)}
                 >
                   <p className="chat-text">{request.text}</p>
+                  {request.editorContext && (
+                    <EditorContextDetails context={request.editorContext} />
+                  )}
                 </ChatCard>
               ) : null
             }
@@ -704,6 +716,7 @@ export function TaskChat({
                 ) : (
                   <p className="chat-text">{m.text}</p>
                 )}
+                {m.editorContext && <EditorContextDetails context={m.editorContext} />}
                 {m.fault && m.kind !== 'error' && (
                   <ErrorNotice error={m.fault} locale={snapshot.locale} />
                 )}
@@ -801,6 +814,16 @@ export function TaskChat({
                 }
               }}
             />
+            {!preview && (
+              <EditorAttachment
+                taskId={task.id}
+                context={editorContext}
+                disabled={sending}
+                onChange={setEditorContext}
+                onBusy={setCapturing}
+                intent="chat"
+              />
+            )}
             <div className="composer-actions">
               <span className="hint">
                 {tr(
@@ -815,7 +838,7 @@ export function TaskChat({
                 className="primary chat-send"
                 aria-label={tr('chatSend')}
                 title={tr('chatSend')}
-                disabled={preview || sending || !text.trim()}
+                disabled={preview || sending || capturing || !text.trim()}
               >
                 <Icon name="play" />
                 <span>{tr('chatSend')}</span>

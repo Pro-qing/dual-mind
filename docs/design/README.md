@@ -2,7 +2,7 @@
 
 [English design guide](../en/design.md) · [中文设计说明](../zh/design.md)
 
-**40 SVG/PNG pairs, all approved.** Scenes 38–40 were approved on November 25, 2026 and integrated into the 0.0.7 sidebar. Backgrounds follow the host theme. Earlier approvals and original artwork are retained. / **共 40 组 SVG／PNG，均已审核。** 场景 38–40 于 2026-11-25 获批并接入 0.0.7 侧栏；背景色跟随宿主主题。保留先前审核记录和原图。
+**42 SVG/PNG pairs, all approved.** Scenes 41–42 were approved on December 1, 2026. They document editor attachments and native file diffs. The interface follows the host theme. / **共 42 组 SVG／PNG，均已审核。** 场景 41–42 于 2026-12-01 获批，展示编辑器附件和原生逐文件差异。实际界面跟随宿主主题。
 
 | Development version / 开发版本 | Scenes / 场景 | Pairs / 组数 | Scope / 内容                                                                                         |
 | ------------------------------ | ------------- | ------------ | ---------------------------------------------------------------------------------------------------- |
@@ -12,6 +12,7 @@
 | [v0.0.4](./v0.0.4/README.md)   | 18–23         | 6            | Process, compact chat and recovery / 过程提示、紧凑聊天与恢复                                        |
 | [v0.0.5](./v0.0.5/README.md)   | 24–37         | 14           | Sidebar, compact home and lifecycle / 侧栏、紧凑主页与任务生命周期                                   |
 | [v0.0.7](./v0.0.7/README.md)   | 38–40         | 3            | Provider settings, compact task header and grouped logs / 提供商设置、紧凑任务栏与分组日志（已审核） |
+| [v0.0.9](./v0.0.9/README.md)   | 41–42         | 2            | Editor context and task file diff / 编辑器上下文与逐文件差异（已审核）                               |
 
 The pairs are grouped by their development version, with provenance in each folder. A folder describes that version's design changes, not a copy of all earlier designs or a guarantee that every scene existed in its initial tag. In particular, scenes 8–17 followed the original `v0.0.3` tag. Existing tags and artwork are not rewritten. The sidebar is assigned to 0.0.5 by the November 23, 2026 version decision; its earlier 0.0.4 validation record remains historical. The v0.0.7 set was approved November 25, 2026; its UI uses host theme colors.
 

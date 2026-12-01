@@ -2,7 +2,7 @@
 
 [简体中文](../zh/development.md) · [Documentation](./README.md)
 
-**Source version: 0.0.8 · Locally prepared; awaiting manual publication by the maintainer.** Recorded November 25, 2026. See the [0.0.8 version notes](./release-notes-0.0.8.md) for features, validation and artifacts. Historical versions, design archives and validation records retain their meaning.
+**Source version 0.0.9 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.9.md)
 
 ## Environment
 
@@ -111,7 +111,7 @@ CI runs environment and local store/React tests, formatting, types, lint, docume
 
 Local tests use serial workers and a 256 MiB JavaScript heap per test process. On a constrained host, run checks and GUI suites separately; observe the entire process tree, available memory, swap and elapsed time, and stop the test if the host loses its reserve. A JavaScript heap cap alone does not bound Electron memory. `DUAL_MIND_RESOURCE_UI=1` adds renderer/heap limits; GUI fixtures use an empty isolated extensions directory; `DUAL_MIND_SKIP_NATIVE_UI=1` runs the Webview suite alone so `node scripts/verify-sidebar.mjs` can follow separately. These flags do not impose an OS memory quota.
 
-Set `DUAL_MIND_PACKAGE_PATH=release/dual-mind-0.0.8-candidate.vsix` when running `npm run package` to keep a separate candidate without replacing the default package. Packaging does not install or publish the extension.
+Set `DUAL_MIND_PACKAGE_PATH=release/dual-mind-0.0.9-candidate.vsix` when running `npm run package` to keep a separate candidate from the default package.
 
 ## Troubleshooting
 

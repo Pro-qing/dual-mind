@@ -7,6 +7,7 @@ import { useUI } from './context';
 import { Dialog } from './components';
 import { ErrorNotice } from './ErrorNotice';
 import { ModelPicker } from './ModelPicker';
+import { TaskFileDiffs } from './TaskFileDiffs';
 
 function useAlive() {
   const alive = useRef(true);
@@ -308,6 +309,7 @@ export function ArtifactPanel({ task, expanded }: { task: TaskDraft; expanded: b
     Boolean(prepared && expanded),
   );
   const [operation, setOperation] = useState<Operation>();
+  const [diffRefresh, setDiffRefresh] = useState(0);
   const run = execution.runs.find((r) => r.taskId === task.id);
   const active = execution.runs.some((r) => !terminalStatuses.includes(r.status));
   const entry = execution.artifacts?.find((e) => e.taskId === task.id);
@@ -330,9 +332,23 @@ export function ArtifactPanel({ task, expanded }: { task: TaskDraft; expanded: b
   return (
     <section className="artifact-panel" aria-label={tr('artifactsTitle')}>
       {error && <ErrorNotice error={error} locale={snapshot.locale} />}
-      <button disabled={blocked || active} onClick={() => void refresh()}>
+      <button
+        disabled={blocked || active}
+        onClick={() => {
+          void refresh();
+          setDiffRefresh((count) => count + 1);
+        }}
+      >
         {tr('artifactRefresh')}
       </button>
+      {prepared && !entry?.cleaned && value?.state !== 'cleaned' && !value?.missingDirectory && (
+        <TaskFileDiffs
+          taskId={task.id}
+          expanded={expanded}
+          disabled={active || Boolean(execution.gitOperationTaskId)}
+          refreshCount={diffRefresh}
+        />
+      )}
       {value && (
         <>
           <p role="status">{tr(stateLabels[value.state])}</p>

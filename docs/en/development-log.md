@@ -2,6 +2,20 @@
 
 [简体中文](../zh/development-log.md) · [Development guide](./development.md)
 
+## 2026-12-01 — Local 0.0.9 preparation
+
+- Set the manifest and both lockfile version fields to 0.0.9. Check current version labels, version indexes, changelogs, and installation and packaging instructions in both languages. [Version notes](./release-notes-0.0.9.md)
+- `npm test` passed all three extension-host tests on VS Code 1.100.0. The rebuilt extension and Webview bundles match the editor integration candidate byte for byte, so this version preparation reuses the `npm run check` and `npm run test:ui` results below. Check the final documentation and formatting again.
+- Build the local 0.0.9 VSIX with `npm run package`. Check the package manifest, bundled tools and design assets and supply a SHA-256 checksum. [Local delivery](./releasing.md#local-009-delivery)
+
+## 2026-12-01 — Editor context and native task diffs
+
+- Archive and implement scenes 41–42 after explicit approval on December 1, 2026. Add manual task and chat attachments with line ranges, a dirty marker, credential redaction and a 16 KiB UTF-8 limit. Persist each snapshot for its own request through queueing, retries and recovery. [Approved designs](../design/v0.0.9/README.md)
+- Compare the bound working directory with the saved task baseline before and after commit. Verify file paths and preview freshness in the host. Native read-only diffs return to the corresponding task and its commit, merge and conflict confirmations. [Editor module](../../src/editor/README.md)
+- Review workspace trust, attachment storage, execution recovery, task navigation, artifact operations and design counts across both language guides. Update usage, architecture, message protocol, recovery, design, roadmap, contribution and release guidance, module READMEs and changelogs. [Usage](./usage.md#editor-context-and-file-diffs) · [Protocol](./protocol.md) · [Recovery](./execution-recovery.md)
+- On Ubuntu 20.04.6 x64 with Node.js 24.22.3, `npm run check` passed 22 environment checks, 7 tool asset tests and 349 local tests, with one Windows-only skip. Store and mock-model tests cover draft retention, redaction and saved attachments through queueing and recovery. `npm test` passed three extension-host tests. `npm run test:ui` passed on VS Code 1.100.0 with 130 screenshots across the workflow and theme matrix and 18 native sidebar checks. It covers unsaved selections and full buffers, stale previews, read-only diffs before and after commit, navigation back to the correct task and explicit merge confirmation. Validation used local fixtures and the mock model service.
+- Build a local candidate at `release/dual-mind-0.0.8-editor-integration.vsix` with `npm run package`. The candidate uses manifest version 0.0.8.
+
 ## 2026-11-25 — Git archive and annotated v0.0.8 tag
 
 - **Scope:** at the maintainer’s subsequent request, archive the implemented and validated interface, configuration compatibility, request grouping, regression tests, bilingual documentation and 0.0.8 version metadata on `master`, using a bilingual commit and a local annotated `v0.0.8` tag on that commit. Existing tags remain unchanged; public release stays with the maintainer.

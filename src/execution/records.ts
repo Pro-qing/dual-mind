@@ -17,6 +17,7 @@ import type {
 } from '../shared/execution';
 import { emptyExecutionConfig, terminalStatuses } from '../shared/execution';
 import type { StateStorage } from '../core/store';
+import { editorContextData } from '../editor/contextData';
 export const executionStorageKey = 'dualMind.execution.v1';
 export class RunRecords {
   private chain: Promise<unknown> = Promise.resolve();
@@ -165,6 +166,12 @@ export class RunRecords {
         ) {
           throw new Error();
         }
+        if (message.editorContext !== undefined) {
+          if (message.role !== 'user') {
+            throw new Error();
+          }
+          message.editorContext = editorContextData(message.editorContext);
+        }
         messages.set(message.id, message);
       } catch {
         throw new OperationError('conversationUnavailable');
@@ -180,7 +187,10 @@ export class RunRecords {
     const next = this.chain.then(async () => {
       const existing = (await this.readMessages(message.taskId)).find((m) => m.id === message.id);
       if (create && existing) {
-        if (existing.text !== message.text) {
+        if (
+          existing.text !== message.text ||
+          JSON.stringify(existing.editorContext) !== JSON.stringify(message.editorContext)
+        ) {
           throw new OperationError('messageConflict');
         }
         return existing;
@@ -211,7 +221,10 @@ export class RunRecords {
       }
     }
   }
-  private readonly initialRequestText = new Map<string, string>();
+  private readonly initialRequests = new Map<
+    string,
+    Pick<RequestSummary, 'text' | 'editorContext'>
+  >();
   private async requestSummaries(
     taskId: string,
     entries: readonly (RunEvent | TaskMessage)[],
@@ -231,17 +244,20 @@ export class RunRecords {
       const runId =
         initialRun?.id ?? user?.runId ?? entries.find((e) => e.userRequestId === id)?.runId;
       const run = this.runs.find((r) => r.id === runId && r.taskId === taskId);
-      let text = user?.text;
+      let request = { text: user?.text, editorContext: user?.editorContext };
       if (initialRun) {
-        text = this.initialRequestText.get(initialRun.id);
-        if (text === undefined && this.root()) {
+        const cached = this.initialRequests.get(initialRun.id);
+        if (cached) {
+          request = { text: cached.text, editorContext: cached.editorContext };
+        } else if (this.root()) {
           try {
             const metadata = JSON.parse(
               await readFile(join(this.root()!, 'runs', `${initialRun.id}.json`), 'utf8'),
             );
             if (metadata?.task?.id === taskId && typeof metadata.task.requirements === 'string') {
-              text = metadata.task.requirements;
-              this.initialRequestText.set(initialRun.id, text!);
+              request.text = metadata.task.requirements;
+              request.editorContext = editorContextData(metadata.task.editorContext);
+              this.initialRequests.set(initialRun.id, request);
             }
           } catch {
             // Missing legacy metadata must not hide otherwise readable execution records.
@@ -250,7 +266,8 @@ export class RunRecords {
       }
       result.push({
         id,
-        text,
+        text: request.text,
+        ...(request.editorContext ? { editorContext: request.editorContext } : {}),
         time:
           user?.time ?? initialRun?.createdAt ?? entries.find((e) => e.userRequestId === id)!.time,
         status: answer ? 'answered' : user?.status,
@@ -441,7 +458,7 @@ export class RunRecords {
   }
   async removeTask(taskId: string) {
     for (const run of this.runs.filter((run) => run.taskId === taskId)) {
-      this.initialRequestText.delete(run.id);
+      this.initialRequests.delete(run.id);
       await this.recovery(run.id).remove();
     }
     this.runs = this.runs.filter((run) => run.taskId !== taskId);

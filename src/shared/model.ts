@@ -1,4 +1,5 @@
 import type { AppError } from './errors';
+import type { EditorContext } from './editor';
 import type {
   Protocol,
   ProviderPreset,
@@ -61,6 +62,7 @@ export interface TaskInput extends AgentBindings {
   git?: GitStrategy;
   name: string;
   requirements: string;
+  editorContext?: EditorContext;
   roleId: string;
   maxRounds: number;
 }
@@ -90,7 +92,7 @@ export interface AppSnapshot {
   initialViewState?: import('./viewState').WorkbenchViewState;
   preparedTaskIds?: string[];
   execution?: ExecutionSnapshot;
-  navigationRequest?: { id: string; taskId?: string; newTask?: boolean };
+  navigationRequest?: { id: string; taskId?: string; newTask?: boolean; artifacts?: true };
   locale: Locale;
   language: LanguageSetting;
   hasWorkspace: boolean;

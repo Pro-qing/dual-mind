@@ -2,6 +2,12 @@
 
 [English](./CHANGELOG.md) · [项目首页](./README.zh.md)
 
+## 0.0.9 — 编辑器集成（2026-12-01）
+
+- 在任务需求和聊天中附加脱敏后的选区或文件缓冲区。排队、重试与恢复复用已保存的快照。
+- 在原生只读差异编辑器按任务基点逐文件查看改动。由差异页返回对应成果面板确认提交或合入。[使用说明](./docs/zh/usage.md#编辑器上下文与逐文件差异)
+- 本地安装包与验证记录见 [0.0.9 版本说明](./docs/zh/release-notes-0.0.9.md)。
+
 ## 0.0.8 — 模型接入与主题自适应工作台（本地已准备，待手动发布，2026-11-25）
 
 - 接入 OpenAI 兼容／Command Code Provider，支持 Chat Completions、Responses 和 Anthropic Messages；独立选择提供商与协议，查询模型需先保存配置。

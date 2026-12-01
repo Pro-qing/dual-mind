@@ -4,6 +4,7 @@ import { OperationError, toAppError, type AppError } from '../../src/shared/erro
 import { ErrorNotice } from './ErrorNotice';
 import type { ReactNode } from 'react';
 import { TaskChat } from './TaskChat';
+import { EditorAttachment } from './EditorAttachment';
 import { ExecutionControls } from './Execution';
 import { terminalStatuses } from '../../src/shared/execution';
 import { useEffect, useRef, useState } from 'react';
@@ -37,6 +38,7 @@ export function TaskForm({
   const source = task ?? derived?.source;
   const operationId = useRef(derived?.operationId ?? crypto.randomUUID());
   const [saving, setSaving] = useState(false);
+  const [capturing, setCapturing] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [input, setInput] = useState<TaskInput>(() => ({
     git: derived
@@ -44,6 +46,7 @@ export function TaskForm({
       : (task?.git ?? { mode: 'managed' }),
     name: source?.name || '',
     requirements: source?.requirements || '',
+    editorContext: task?.editorContext,
     roleId: source?.role.id || '',
     maxRounds: source?.maxRounds || 5,
     worker: { ...(source?.worker || snapshot.defaults.worker) },
@@ -83,7 +86,7 @@ export function TaskForm({
       !snapshot.connections.some((c) => c.id === binding.connectionId && c.hasKey),
   );
   const save = async () => {
-    if (saving) {
+    if (saving || capturing) {
       return;
     }
     setSaving(true);
@@ -149,7 +152,9 @@ export function TaskForm({
             className="primary"
             type="submit"
             form="task-form"
-            disabled={pending || saving || (input.git?.mode === 'branch' && !input.git.branch)}
+            disabled={
+              pending || saving || capturing || (input.git?.mode === 'branch' && !input.git.branch)
+            }
           >
             {tr(uncertain ? 'artifactRetry' : task ? 'saveTask' : 'createTask')}
           </button>
@@ -192,6 +197,14 @@ export function TaskForm({
               onChange={(event) => setInput({ ...input, requirements: event.target.value })}
             />
           </label>
+          <EditorAttachment
+            taskId={task?.id}
+            context={input.editorContext}
+            disabled={saving || pending || uncertain}
+            onChange={(editorContext) => setInput((current) => ({ ...current, editorContext }))}
+            onBusy={setCapturing}
+            intent="task"
+          />
           <fieldset
             className="git-choice"
             disabled={strategyLocked || pending || derived?.kind === 'restore'}

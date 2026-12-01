@@ -15,15 +15,15 @@
 **New approved revision:** [Dual-agent planning and acceptance](./execution-cycle-proposal.md), approved 2026-11-20; implemented; see [validation coverage](./execution-cycle-validation.md).
 **Approved and implemented revision:** [Task home, detail, and errors](./task-pages-proposal.md) adds scenes 8–11 for separate home/detail pages, manual start after creation, and consistent bilingual errors. Scenes 8–11 were approved on 2026-11-20 and implemented; scenes 1–7 and their historical descriptions below are preserved.
 
-**Source version: 0.0.8 · Locally prepared; awaiting manual publication by the maintainer.** Recorded November 25, 2026. See the [0.0.8 version notes](./release-notes-0.0.8.md) for features, validation and artifacts. Historical versions, design archives and validation records retain their meaning.
+**Source version 0.0.9 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.9.md)
 
-**All 40 SVG/PNG pairs are approved.** Scenes 38–40 were approved November 25, 2026 and integrated: provider/protocol settings, compact task header, exclusive context/results panels and request/role log groups. Actual backgrounds follow the VS Code theme; artwork palettes are illustrative. Original assets and historical labels remain intact; runtime checks are recorded separately in the [development log](./development-log.md).
+**All 42 SVG/PNG pairs are approved.** Scenes 41–42 were approved December 1, 2026 and cover editor attachments and native file diffs. Actual backgrounds follow the VS Code theme. [Editor integration scenes](../design/v0.0.9/README.md) · [Development log](./development-log.md)
 
 Each scene is **1440 × 900**, contains editable SVG text and vector elements. Historical scenes mainly use dark palettes; 0.0.7 includes light and dark examples, while implementation always follows the host theme. Early scenes use English labels; later revisions mainly use Simplified Chinese. Each group has explanations in both languages. The SVGs have no embedded images, scripts, external fonts, or external resources. The PNGs are rendered previews.
 
 ## Browse by version
 
-The [design archive index](../design/README.md) maps versions to scenes and counts: 0.0.1 → 1–5, 0.0.2 → 6–7, 0.0.3 → 8–17, 0.0.4 → 18–23, 0.0.5 → 24–37, and 0.0.7 → 38–40 (approved). Each folder has paired SVG/PNG assets and a README. These folders describe development versions, not complete snapshots of each initial tag: scenes 8–17 followed the original `v0.0.3` tag, and the sidebar moves from earlier 0.0.4 candidate validation into the 0.0.5 source milestone. Historical artwork and tags remain unchanged.
+Each development version folder contains its own SVG/PNG pairs and a README. Scenes 8–17 followed the original `v0.0.3` tag. The sidebar is assigned to the 0.0.5 source milestone following earlier 0.0.4 candidate validation. Scenes 41–42 belong to the ongoing v0.0.9 development archive. [Design archive index](../design/README.md)
 
 ## Design gallery
 
@@ -69,6 +69,8 @@ The [design archive index](../design/README.md) maps versions to scenes and coun
 | 38. Provider and protocol settings (approved)  | [SVG](../design/v0.0.7/dual-mind-model-provider-proposal.svg)         | [PNG](../design/v0.0.7/dual-mind-model-provider-proposal.png)         |
 | 39. Compact task header (approved)             | [SVG](../design/v0.0.7/dual-mind-compact-task-header-proposal.svg)    | [PNG](../design/v0.0.7/dual-mind-compact-task-header-proposal.png)    |
 | 40. Request-grouped logs (approved)            | [SVG](../design/v0.0.7/dual-mind-request-grouped-logs-proposal.svg)   | [PNG](../design/v0.0.7/dual-mind-request-grouped-logs-proposal.png)   |
+| 41. Editor context attachment                  | [SVG](../design/v0.0.9/editor-context-proposal.svg)                   | [PNG](../design/v0.0.9/editor-context-proposal.png)                   |
+| 42. Task file diff and artifact navigation     | [SVG](../design/v0.0.9/task-file-diff-proposal.svg)                   | [PNG](../design/v0.0.9/task-file-diff-proposal.png)                   |
 
 ## Historical descriptions of scenes 1–7
 
@@ -184,7 +186,7 @@ Below 900 CSS pixels, Worker and Reviewer stack, in that order. Connection setti
 
 ## Review and implementation gate
 
-The owner has approved scenes 1–40. Approval for 38–40 on November 25, 2026 explicitly requires theme-aware backgrounds. Historical labels inside the artwork do not describe current status. Built-in Reviewer definitions, saved snapshots and illustrative data retain their meaning; future changes follow the [contribution guide](../../CONTRIBUTING.md).
+The owner has approved scenes 1–42. The November 25, 2026 approval explicitly requires theme-aware backgrounds. Follow the contribution guide for future changes. [Contribution guide](../../CONTRIBUTING.md)
 
 See [Architecture](./architecture.md) for implemented module responsibilities and [Protocol](./protocol.md) for task association and configuration boundaries. Implemented settings/execution messages, role handoffs and file-access boundaries are documented there.
 
@@ -200,7 +202,7 @@ npm run docs:check
 npm run format:check
 ```
 
-Inspect each rendered image at full size for clipping, missing characters, overlap, and alignment. The documentation checker discovers every SVG/PNG pair (currently 40), requires the original baseline scenes 1–7, and checks canvas size, accessible title/description, editable text, static-vector constraints, and matching PNG dimensions. Updating designs or documentation does not indicate that a public VSIX has been rebuilt or replaced. Rendering and visual inspection remain necessary to verify layout. CairoSVG is optional design tooling, not a runtime or standard build dependency.
+Inspect each rendered image at full size for clipping, missing characters, overlap and alignment. The documentation checker discovers every SVG/PNG pair (currently 42), requires the original baseline scenes 1–7, and checks canvas size, accessible title and description, editable text, static vector elements and matching PNG dimensions. CairoSVG is optional design tooling.
 
 ## Execution interface in the development branch
 

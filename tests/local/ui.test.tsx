@@ -918,6 +918,15 @@ test('creating a task navigates using its saved ID without executing; a failed c
   const f = fixture();
   const operations: string[] = [];
   let navigation: Navigation = { view: 'home' };
+  const state = { config: { prepare: [], checks: [] }, runs: [] };
+  const editorContext = {
+    source: 'project' as const,
+    path: 'notes.txt',
+    startLine: 2,
+    endLine: 2,
+    dirty: true,
+    text: 'Selected text',
+  };
   await mount(
     f,
     undefined,
@@ -927,7 +936,7 @@ test('creating a task navigates using its saved ID without executing; a failed c
     {
       execute: async (action) => {
         operations.push(action.kind);
-        return { state: { config: { prepare: [], checks: [] }, runs: [] } };
+        return { state, ...(action.kind === 'editor.capture' ? { editorContext } : {}) };
       },
     },
   );
@@ -940,10 +949,13 @@ test('creating a task navigates using its saved ID without executing; a failed c
     target: { value: 'Keep the requirements.' },
   });
   rtl.fireEvent.click(form.getByRole('radio', { name: /^Bug/ }));
+  rtl.fireEvent.click(form.getByRole('button', { name: 'Attach editor context' }));
+  await form.findByText('notes.txt:2');
   f.workspace.fail = true;
   rtl.fireEvent.click(form.getByRole('button', { name: 'Create task' }));
   await form.findByRole('alert');
   assert.equal((form.getByLabelText(/Task name/) as HTMLInputElement).value, 'Keep this new task');
+  assert.ok(form.getByText('notes.txt:2'));
   assert.equal(navigation.view, 'home');
   assert.equal((await f.store.snapshot()).tasks.length, 0);
   f.workspace.fail = false;
@@ -953,8 +965,9 @@ test('creating a task navigates using its saved ID without executing; a failed c
   await rtl.waitFor(() => assert.deepEqual(navigation, { view: 'task', taskId: task.id }));
   assert.deepEqual(
     operations.filter((kind) => kind !== 'git.branches'),
-    [],
+    ['editor.capture'],
   );
+  assert.deepEqual(task.editorContext, editorContext);
   assert.equal(task.status, 'draft', 'Old storage format stays compatible');
   assert.ok(!document.body.textContent?.includes('draft'));
   assert.ok(rtl.screen.getByRole('button', { name: 'Start' }).hasAttribute('disabled'));
@@ -1377,10 +1390,23 @@ test('chat keeps failed input, reuses message IDs, respects IME and clears only 
   const state = { config: { prepare: [], checks: [] }, runs: [] };
   const messages: import('../../src/shared/execution').TaskMessage[] = [];
   const sent: string[] = [];
+  const editorContext = {
+    source: 'project' as const,
+    path: 'editor-fixture.ts',
+    startLine: 7,
+    endLine: 8,
+    dirty: true,
+    text: 'captured lines',
+  };
   let fail = true;
   await mount(f, { view: 'task', taskId: task.id }, undefined, {
     execute: async (action) => {
+      if (action.kind === 'editor.capture') {
+        assert.equal(action.taskId, task.id);
+        return { state, editorContext };
+      }
       if (action.kind === 'message.send') {
+        assert.deepEqual(action.editorContext, editorContext);
         sent.push(action.messageId);
         if (fail) {
           fail = false;
@@ -1393,12 +1419,15 @@ test('chat keeps failed input, reuses message IDs, respects IME and clears only 
           role: 'user',
           kind: 'message',
           text: action.text,
+          editorContext: action.editorContext,
           status: 'pending',
         });
       }
       return { state, conversation: { messages }, evidence: { events: [] } };
     },
   });
+  click('Attach editor context');
+  await rtl.screen.findByText('editor-fixture.ts:7–8');
   const input = rtl.screen.getByLabelText('Follow up or request changes') as HTMLTextAreaElement;
   rtl.fireEvent.change(input, { target: { value: '保留这条追问' } });
   rtl.fireEvent.keyDown(input, { key: 'Enter', isComposing: true, keyCode: 229 });
@@ -1408,11 +1437,13 @@ test('chat keeps failed input, reuses message IDs, respects IME and clears only 
   rtl.fireEvent.keyDown(input, { key: 'Enter' });
   await rtl.waitFor(() => assert.equal(sent.length, 1));
   await rtl.waitFor(() => assert.equal(input.disabled, false));
+  assert.ok(rtl.screen.getByText('Includes unsaved changes'));
   assert.equal(input.value, '保留这条追问');
   click('Send');
   await rtl.waitFor(() => assert.equal(input.value, ''));
   assert.equal(sent[0], sent[1]);
   assert.equal(messages.length, 1);
+  assert.equal(rtl.screen.queryByRole('button', { name: 'Remove attachment' }), null);
   assert.ok(document.querySelector('.chat-message.user[data-message-id]'));
   assert.equal(document.querySelector('.agent-panel'), null);
 });

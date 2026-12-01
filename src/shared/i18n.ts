@@ -1,6 +1,29 @@
 import type { Locale } from './model';
 
 const messages = {
+  editorAttach: ['Attach editor context', '附加编辑器上下文'],
+  editorReplace: ['Replace attachment', '重新附加'],
+  editorRemove: ['Remove attachment', '移除附件'],
+  editorUnsaved: ['Includes unsaved changes', '含未保存改动'],
+  editorFromTask: ['Task worktree', '任务工作树'],
+  editorTaskHint: [
+    'Included in model requests when the task runs.',
+    '开始执行时，附件会随任务需求发送给模型。',
+  ],
+  editorChatHint: [
+    'Included when the model processes this message.',
+    '模型处理这条消息时会收到附件。',
+  ],
+  editorTaskDiffs: ['Task file changes', '任务差异'],
+  editorRefreshDiffs: ['Refresh file changes', '刷新任务差异'],
+  editorNoDiffs: ['No file changes from the task baseline.', '任务工作目录与基点无文件差异。'],
+  editorDiff_binary: ['Binary file', '二进制文件'],
+  editorDiff_notRegular: ['Not a regular file', '非普通文件'],
+  editorDiff_tooLarge: ['File exceeds 2 MiB', '文件超过 2 MiB'],
+  editorDiff_added: ['Added', '新增'],
+  editorDiff_deleted: ['Deleted', '删除'],
+  editorDiff_modified: ['Modified', '修改'],
+  editorDiff_renamed: ['Renamed', '重命名'],
   reviewStepPassed: ['Step passed; continuing', '本步通过，继续执行'],
   reviewRisk: ['Risk', '风险'],
   reviewRisk_low: ['Low', '低'],

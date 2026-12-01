@@ -6,7 +6,7 @@
 
 **Current capabilities:** [worktrees, context summaries and artifact operations](./task-lifecycle.md), together with [tool-error handling](./tool-errors.md), were introduced in 0.0.6 with host and frontend support. [Scenes 30–34](./task-lifecycle-proposal.md) and [scenes 35–37](./tool-errors-proposal.md) retain their original approval and implementation records.
 
-**Source version: 0.0.8 · Locally prepared; awaiting manual publication by the maintainer.** Recorded November 25, 2026. See the [0.0.8 version notes](./release-notes-0.0.8.md) for features, validation and artifacts. Historical versions, design archives and validation records retain their meaning.
+**Source version 0.0.9 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.9.md)
 
 ## Home, task detail, and errors
 
@@ -34,16 +34,16 @@ If you installed the old development identity, follow the Preview 1 switching in
 
 The Preview label identifies this extension's early development stage. It uses the regular Marketplace channel; selecting a pre-release channel is not required. Future published updates under the same ID will use higher extension versions and can be installed through VS Code's normal extension update flow. GitHub releases retain the corresponding VSIX and checksum.
 
-## Install the local 0.0.8 package
+## Install the local 0.0.9 package
 
-The local delivery is `release/dual-mind-0.0.8.vsix`, accompanied by its `.vsix.sha256` and build record. It has not been uploaded to Marketplace or GitHub Releases. From the project root, run manually:
+Verify the local package from the project root before installing it.
 
 ```bash
-(cd release && sha256sum --check dual-mind-0.0.8.vsix.sha256)
-code --install-extension ./release/dual-mind-0.0.8.vsix
+(cd release && sha256sum --check dual-mind-0.0.9.vsix.sha256) &&
+  code --install-extension ./release/dual-mind-0.0.9.vsix
 ```
 
-Install only after verification succeeds, or use **Extensions: Install from VSIX...**. This delivery does not install automatically; the extension remains `Pro-qing.dual-mind`. See the [version notes](./release-notes-0.0.8.md) for capabilities and validation. The following section retains the earlier public package's download instructions.
+You can also verify the checksum and select the VSIX with **Extensions: Install from VSIX...**. The extension ID is `Pro-qing.dual-mind`. [Version notes](./release-notes-0.0.9.md)
 
 ## Download, verify, and install a VSIX
 
@@ -132,9 +132,19 @@ Ordinary forms keep their values when changing the language selector. If role in
 
 ## Current limitations
 
-The development branch executes tasks in dedicated worktrees or directly on a selected local branch with streaming, checks/review rounds and pause/continue/stop. Automatic editor-context collection and parallel execution remain unavailable. Host result integration is implemented, but its page controls are integrated. Examples remain isolated read-only content.
+Development builds run one task per workspace in a dedicated worktree or on a selected local branch. They support streaming, checks, review and execution controls. Examples remain isolated read-only content.
 
-All 40 pairs in the [design archive](./design.md) are approved. Scenes 38–40 provider controls, compact task header and grouped logs are integrated, with backgrounds following the current VS Code theme. One task executes per workspace; parallel execution remains on the [roadmap](./roadmap.md). If commands disappear after updating, confirm `Pro-qing.dual-mind` is enabled and reload the window.
+If commands disappear after updating, confirm `Pro-qing.dual-mind` is enabled and reload the window.
+
+## Editor context and file diffs
+
+In a new task, the task editor, or chat, select **Attach editor context**. DualMind takes a snapshot from the most recently active open text editor in the trusted local project or the corresponding task worktree. It captures the primary selection or, with an empty selection, the full file buffer. For files over 16 KiB, select a smaller range. Expand the attached path and line range to check the redacted text and unsaved-change marker. Use **Replace attachment** or **Remove attachment** to change the draft.
+
+Saving a task stores its attachment locally. Model requests use the saved snapshot when the task runs or the chat message is processed. Attachments can contain unsaved changes and remain visible in request history. Check the text before sending it to a model, especially if it may contain sensitive data.
+
+After execution, open **Task artifacts → Task file changes** to compare the task's working directory with its fixed baseline. The list includes committed changes, uncommitted changes and unignored new files. Select a UTF-8 text file to open two read-only snapshots in VS Code. Additions and deletions use a blank side. Git-detected renames show the original and new paths. The list marks binary files, nonregular files and files exceeding 2 MiB on either side. Use **Refresh file changes** if the worktree changes after listing.
+
+Use **Open Task Artifacts** in the diff editor toolbar to return to the corresponding task. The artifact panel's **Commit task changes** and **Merge into target branch** actions each require confirmation. See the [approved editor designs](../design/v0.0.9/README.md).
 
 ## Executing tasks (development source)
 

@@ -2,6 +2,12 @@
 
 [简体中文](./CHANGELOG.zh.md) · [Project home](./README.md)
 
+## 0.0.9 — Editor integration (2026-12-01)
+
+- Attach a redacted selection or file buffer to task requirements and chat. Saved snapshots are reused on queue, retry and recovery.
+- Inspect task changes in native read-only file diffs against the task baseline. Open the corresponding artifact panel to confirm commit or merge. [Usage](./docs/en/usage.md#editor-context-and-file-diffs)
+- See the [0.0.9 notes](./docs/en/release-notes-0.0.9.md) for the local package and validation record.
+
 ## 0.0.8 — Model access and a theme-aware workbench (locally prepared, awaiting manual publication, 2026-11-25)
 
 - Expose OpenAI-compatible / Command Code providers and Chat Completions, Responses and Anthropic Messages protocols, with independent selection and saved-configuration model queries.

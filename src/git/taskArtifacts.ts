@@ -12,6 +12,7 @@ import type {
 } from '../shared/artifacts';
 import { GitProcess } from './process';
 import { serialized } from './taskWorkspaces';
+import { collectTaskFileDiffs } from './taskFileDiffs';
 import {
   artifactHash,
   artifactPath,
@@ -278,6 +279,54 @@ export class TaskArtifacts {
   }
   async inspect(taskId: string): Promise<TaskArtifactStatus> {
     return this.locked(taskId, (record) => this.inspectRecord(record));
+  }
+  async fileChanges(taskId: string) {
+    return this.locked(taskId, async (record) => (await this.fileDiffs(record)).changes);
+  }
+  async fileDiff(taskId: string, filename: string, token: string) {
+    if (typeof filename !== 'string' || filename.length > 4096) {
+      throw new OperationError('editorDiffUnavailable');
+    }
+    return this.locked(taskId, async (record) => {
+      artifactPath(record.directory, filename);
+      const { changes, diff } = await this.fileDiffs(record, filename);
+      this.checkToken(changes.token, token);
+      if (!diff) {
+        throw new OperationError('editorDiffUnavailable');
+      }
+      return diff;
+    });
+  }
+  private async fileDiffs(record: TaskGitWorkspace, filename?: string) {
+    if (record.lifecycle === 'cleaned') {
+      throw new OperationError('workspaceArchived');
+    }
+    if (!(await this.directory(record)) || !validCommit(record.baseCommit)) {
+      throw new OperationError('artifactChanged');
+    }
+    const head = await this.head(record.directory);
+    if (
+      (
+        await this.git.run(
+          ['merge-base', '--is-ancestor', record.baseCommit, head],
+          record.directory,
+        )
+      ).code
+    ) {
+      throw new OperationError('artifactChanged');
+    }
+    const result = await collectTaskFileDiffs(
+      this.git,
+      record.taskId,
+      record.directory,
+      record.baseCommit,
+      head,
+      filename,
+    );
+    if (!(await this.directory(record)) || (await this.head(record.directory)) !== head) {
+      throw new OperationError('artifactChanged');
+    }
+    return result;
   }
   private async inspectRecord(record: TaskGitWorkspace): Promise<TaskArtifactStatus> {
     let entry = this.entry(record.taskId);

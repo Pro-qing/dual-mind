@@ -9,5 +9,6 @@
   "tasksView": "Workbench",
   "newTaskCommand": "New Task",
   "selectTaskCommand": "Select Task",
+  "openTaskArtifacts": "Open Task Artifacts",
   "alignPanelCenter": "Keep Terminal in Editor Area"
 }

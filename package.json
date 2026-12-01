@@ -2,7 +2,7 @@
   "name": "dual-mind",
   "displayName": "DualMind",
   "description": "%description%",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "engines": {
     "vscode": "^1.100.0",
     "node": ">=24.0.0 <25.0.0"
@@ -39,6 +39,12 @@
         "command": "dualMind.alignPanelCenter",
         "title": "%alignPanelCenter%",
         "category": "DualMind"
+      },
+      {
+        "command": "dualMind.openTaskArtifacts",
+        "title": "%openTaskArtifacts%",
+        "category": "DualMind",
+        "icon": "$(list-tree)"
       }
     ],
     "configuration": {
@@ -93,7 +99,18 @@
           "group": "layout"
         }
       ],
+      "editor/title": [
+        {
+          "command": "dualMind.openTaskArtifacts",
+          "when": "resourceScheme == dualmind-task-diff",
+          "group": "navigation"
+        }
+      ],
       "commandPalette": [
+        {
+          "command": "dualMind.openTaskArtifacts",
+          "when": "resourceScheme == dualmind-task-diff"
+        },
         {
           "command": "dualMind.selectTask",
           "when": "false"

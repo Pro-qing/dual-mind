@@ -1,4 +1,5 @@
 import type { ExecutionEnvironmentSummary } from './environment';
+import type { EditorContext, TaskFileChanges } from './editor';
 import type { AppError } from './errors';
 import type { GitStrategy, RepositoryInfo } from './model';
 export interface TaskGitWorkspace {
@@ -208,6 +209,7 @@ export interface TaskMessage {
   role: 'user' | Agent | 'system';
   kind: 'message' | 'answer' | 'plan' | 'submission' | 'review' | 'error' | 'legacy' | 'process';
   text: string;
+  editorContext?: EditorContext;
   status?: 'pending' | 'processing' | 'handled';
   runId?: string;
   sequence?: number;
@@ -218,6 +220,7 @@ export interface TaskMessage {
 export interface RequestSummary {
   id: string;
   text?: string;
+  editorContext?: EditorContext;
   time: string;
   status?: 'pending' | 'processing' | 'handled' | 'answered';
   runId?: string;
@@ -267,7 +270,16 @@ export interface ExecutionSnapshot {
 }
 export type ExecutionAction =
   | import('./artifacts').ArtifactAction
-  | { kind: 'message.send'; taskId: string; messageId: string; text: string }
+  | { kind: 'editor.capture'; taskId?: string }
+  | { kind: 'editor.diff.files'; taskId: string }
+  | { kind: 'editor.diff'; taskId: string; path: string; token: string }
+  | {
+      kind: 'message.send';
+      taskId: string;
+      messageId: string;
+      text: string;
+      editorContext?: EditorContext;
+    }
   | { kind: 'messages.resume'; taskId: string }
   | { kind: 'conversation'; taskId: string; before?: string; includeProcess?: boolean }
   | { kind: 'evidence'; taskId: string; runId?: string; through?: number; before?: string }
@@ -279,6 +291,8 @@ export type ExecutionAction =
   | { kind: 'history'; runId: string; before?: number }
   | { kind: 'openDirectory' | 'preview'; runId: string };
 export interface ExecutionReply {
+  editorContext?: EditorContext;
+  taskFileChanges?: TaskFileChanges;
   artifact?: import('./artifacts').TaskArtifactStatus;
   savedArtifacts?: import('./artifacts').SavedArtifact[];
   createdTaskId?: string;

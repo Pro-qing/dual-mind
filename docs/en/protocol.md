@@ -6,7 +6,7 @@
 
 **Current capabilities:** [worktrees, context summaries and artifact operations](./task-lifecycle.md), together with [tool-error handling](./tool-errors.md), were introduced in 0.0.6 with host and frontend support. [Scenes 30–34](./task-lifecycle-proposal.md) and [scenes 35–37](./tool-errors-proposal.md) retain their original approval and implementation records.
 
-**Source version: 0.0.8 · Locally prepared; awaiting manual publication by the maintainer.** Recorded November 25, 2026. See the [0.0.8 version notes](./release-notes-0.0.8.md) for features, validation and artifacts. Historical versions, design archives and validation records retain their meaning.
+**Source version 0.0.9 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.9.md)
 
 ## Page state and error compatibility
 
@@ -149,6 +149,13 @@ New execution actions:
 `RunSummary` adds optional `kind: conversation | execution`, `previousRunId`, and `sourceMessageIds`. `answering` can pause; `answered` is a question-only terminal state, never acceptance. Older runs without kind remain execution records. Existing execution, history and configuration interfaces remain compatible. New `messageInvalid`, `messageConflict`, `continuationUnavailable`, and `conversationUnavailable` codes use the shared bilingual error table.
 
 `submit_answer` accepts a nonempty `answer` and is exposed only during message processing. Two completion tools cannot share a batch. This phase may instead submit a complete `submit_plan`; active-plan revisions still retain criteria and explain changes. Model histories remain role-isolated. Public handoff includes original requirements, user additions, previous plans/submissions/reviews and real command records; old commands cannot certify new-run artifacts.
+
+## Editor integration
+
+- `editor.capture` accepts an optional `taskId` and returns `editorContext`. The host chooses the trusted local editor and validates its project or bound worktree location. The reply carries `source`, a relative `path`, one-based `startLine` and `endLine`, `dirty` and redacted `text` up to 16 KiB UTF-8.
+- `task.save` accepts optional `input.editorContext` and `message.send` accepts optional `editorContext`. A retry with the same message UUID must match both redacted text and attachment. `TaskMessage` and `RequestSummary` carry the optional attachment. Initial requests use the saved run metadata, and chat uses the journaled message. Older records have no attachment.
+- `editor.diff.files` accepts `taskId` and returns `taskFileChanges: {token, files}`. Each row includes a relative `path`, a change `status` and optional `previousPath` or `unavailable` reason. `editor.diff` accepts that `taskId`, `path` and `token`. The host rechecks the binding and the diff token before opening fixed read-only documents. File contents stay in the VS Code editor. Mutating artifact operations keep their own existing token and confirmation path.
+- The editor title action resolves the task from the host's diff document registry. A one-shot `navigationRequest` with `artifacts: true` selects that task and expands its artifact panel.
 
 ## Native shell commands
 

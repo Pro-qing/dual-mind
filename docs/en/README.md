@@ -8,7 +8,7 @@
 
 [Compact task-list designs](./task-home-compact-proposal.md): scenes 28–29 are approved and implemented and document the home-layout and interaction changes now archived on local `master`.
 
-**Source version: 0.0.8 · Locally prepared; awaiting manual publication by the maintainer.** Recorded November 25, 2026. See the [0.0.8 version notes](./release-notes-0.0.8.md) for features, validation and artifacts. Historical versions, design archives and validation records retain their meaning.
+**Source version 0.0.9 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.9.md)
 
 | Guide                                                   | Contents                                                                                |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -18,7 +18,7 @@
 | [Development](./development.md)                         | nvm, build commands, debugging, and tests                                               |
 | [Architecture](./architecture.md)                       | Implemented workbench, storage boundaries, branding assets, and module responsibilities |
 | [Host/UI protocol](./protocol.md)                       | Settings/model queries, execution messages, role handoffs and Git bindings              |
-| [UI design](./design.md)                                | 40 SVG/PNG pairs: 40 approved                                                           |
+| [UI design](./design.md)                                | 42 approved SVG/PNG pairs                                                               |
 | [Roadmap](./roadmap.md)                                 | Versioned progress, implemented execution and remaining capabilities                    |
 | [Packaging and releases](./releasing.md)                | Publication history and the workflow for future GitHub / Marketplace versions           |
 | [Licensing](./licensing.md)                             | MIT license and bundled third-party notices                                             |
@@ -40,7 +40,8 @@ The [development log](./development-log.md) records code/documentation review, d
 
 ## Local source versions
 
-- [0.0.8](./release-notes-0.0.8.md): current version awaiting manual publication, with providers, theme support, compact task headers and request groups.
+- [0.0.9](./release-notes-0.0.9.md): current local version, with editor attachments and native per-file diffs.
+- [0.0.8](./release-notes-0.0.8.md): providers, theme support, compact task headers and request groups.
 - [0.0.7](./release-notes-0.0.7.md): previous execution continuity, legacy-limit recovery and acceptance diagnostics.
 
 - [0.0.6](./release-notes-0.0.6.md): earlier complete feature set, local Python support, product introduction and local delivery record.

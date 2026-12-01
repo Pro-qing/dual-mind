@@ -34,6 +34,11 @@ export interface GitResult {
   stdout: string;
 }
 
+interface GitBytes {
+  code: number;
+  stdout: Buffer;
+}
+
 /** Host-only process adapter. Never expose arbitrary commands to role tools or the Webview. */
 export class GitProcess {
   constructor(
@@ -53,6 +58,10 @@ export class GitProcess {
     return result.stdout.trim();
   }
   async run(args: readonly string[], cwd?: string): Promise<GitResult> {
+    const { code, stdout } = await this.runBytes(args, cwd);
+    return { code, stdout: stdout.toString('utf8') };
+  }
+  private async runBytes(args: readonly string[], cwd?: string): Promise<GitBytes> {
     const overrides: string[] = [];
     if (cwd && args[0] !== 'config') {
       // Checkout, status and diff can invoke clean/smudge/process filters too.
@@ -70,7 +79,7 @@ export class GitProcess {
       if (config.code !== 0 && config.code !== 1) {
         throw new GitTaskError('gitFailed', 'Cannot inspect Git content filters.');
       }
-      for (const key of new Set(config.stdout.split('\0').filter(Boolean))) {
+      for (const key of new Set(config.stdout.toString('utf8').split('\0').filter(Boolean))) {
         if (
           !/^(filter\..*\.(clean|smudge|process|required)|merge\..*\.driver)$/.test(key) ||
           key.includes('=')
@@ -85,7 +94,7 @@ export class GitProcess {
     }
     return this.execute([...overrides, ...args], cwd);
   }
-  private execute(args: readonly string[], cwd?: string): Promise<GitResult> {
+  private execute(args: readonly string[], cwd?: string): Promise<GitBytes> {
     const env = { ...process.env, ...this.options.env };
     // A terminal's Git environment must not redirect commands to another repository/index.
     for (const key of Object.keys(env)) {
@@ -177,19 +186,27 @@ export class GitProcess {
         if (failure) {
           reject(failure);
         } else {
-          resolve({ code: code ?? -1, stdout: Buffer.concat(buffers).toString('utf8') });
+          resolve({ code: code ?? -1, stdout: Buffer.concat(buffers) });
         }
       });
     });
   }
   async checked(args: readonly string[], cwd: string): Promise<string> {
     const result = await this.run(args, cwd);
-    if (result.code) {
+    this.requireSuccess(result.code, args, cwd);
+    return result.stdout;
+  }
+  async checkedBytes(args: readonly string[], cwd: string): Promise<Buffer> {
+    const result = await this.runBytes(args, cwd);
+    this.requireSuccess(result.code, args, cwd);
+    return result.stdout;
+  }
+  private requireSuccess(code: number, args: readonly string[], cwd: string): void {
+    if (code) {
       throw new GitTaskError(
         'gitFailed',
         `Git ${args[0]} failed in ${cwd}; inspect repository state and retry.`,
       );
     }
-    return result.stdout;
   }
 }

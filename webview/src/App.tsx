@@ -108,7 +108,10 @@ export function App({
   const execute = useCallback(
     async (action: ExecutionAction) => {
       const origin = routeRef.current;
-      setExecutionError(undefined);
+      const editor = action.kind.startsWith('editor.');
+      if (!editor) {
+        setExecutionError(undefined);
+      }
       const request = action.kind === 'history' ? ++historyRequest.current : 0;
       if (action.kind === 'history') {
         historicalPage.current = action.before !== undefined;
@@ -121,7 +124,11 @@ export function App({
         if (request && request !== historyRequest.current) {
           return result;
         }
-        if (origin === routeRef.current && !['conversation', 'evidence'].includes(action.kind)) {
+        if (
+          !editor &&
+          origin === routeRef.current &&
+          !['conversation', 'evidence'].includes(action.kind)
+        ) {
           setExecution(result.state);
         }
         if (result.events && request === historyRequest.current) {
@@ -129,7 +136,11 @@ export function App({
         }
         return result;
       } catch (error) {
-        if (origin === routeRef.current && (!request || request === historyRequest.current)) {
+        if (
+          !editor &&
+          origin === routeRef.current &&
+          (!request || request === historyRequest.current)
+        ) {
           setExecutionError(toAppError(error));
         }
         throw error;
@@ -174,6 +185,9 @@ export function App({
       setDerived(undefined);
       setTaskForm(null);
       navigate(restoreNavigation({ view: 'task', taskId: request.taskId }, snapshot.tasks));
+      if (request.artifacts && snapshot.tasks.some((task) => task.id === request.taskId)) {
+        updateChatView(request.taskId, { taskPanel: 'artifacts' });
+      }
     }
     onNavigationHandled?.(request.id);
   }, [snapshot.navigationRequest?.id, snapshot.tasks]);

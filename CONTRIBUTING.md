@@ -14,7 +14,7 @@ DualMind’s local React workbench is available as a GitHub preview. Start with 
 6. New Git commits must include both English and Simplified Chinese. Use `type(scope): English summary / 中文摘要` for the subject (scope is optional); any body must also provide corresponding explanations of the reason, behavior and actual validation in both languages. See [Git commit messages](./docs/en/development.md#git-commit-messages) for the format.
 7. Describe the problem, resulting behavior, documentation review, links to both development-log entries and validation in a pull request. Include SVG revisions when proposing UI changes.
 
-All 40 [interface designs](./docs/en/design.md) are approved. Scenes 38–40 were approved on November 25, 2026 with the requirement that backgrounds follow the current VS Code theme; artwork colors remain illustrative. Future interface changes should include an updated SVG proposal for explicit review before implementation. Reserved directories should gain code only when a concrete feature needs it.
+All 42 interface designs are approved, including the editor integration scenes approved on December 1, 2026. The interface follows the active VS Code theme. Submit matching SVG and PNG proposals for explicit review before implementing future interface changes. [Design gallery](./docs/en/design.md)
 
 Follow the [code of conduct](./CODE_OF_CONDUCT.md). Use the [security policy](./SECURITY.md) for sensitive reports. Do not place credentials in issues, commits, examples, or screenshots.
 

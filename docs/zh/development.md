@@ -2,7 +2,7 @@
 
 [English](../en/development.md) · [文档索引](./README.md)
 
-**当前源码版本：0.0.8 · 本地已准备，待维护者手动发布。** 记录日期：2026-11-25。功能、验证与制品见[0.0.8 版本说明](./release-notes-0.0.8.md)。历史版本、设计归档和验证记录保留原意。
+**当前源码版本 0.0.9 · 2026-12-01 在本地准备。** [版本说明](./release-notes-0.0.9.md)
 
 ## 开发环境
 
@@ -111,7 +111,7 @@ CI 各组合运行环境及本地存储／React 测试、格式、类型、lint�
 
 本地测试使用串行工作进程，每个测试进程的 JavaScript 堆限制为 256 MiB。资源有限时，将工程检查与各图形套件分别运行；监测完整进程树、主机可用内存、交换空间和耗时，主机余量不足时停止测试。仅限制 JavaScript 堆不能限制 Electron 总内存。`DUAL_MIND_RESOURCE_UI=1` 为图形测试增加渲染进程／堆限制；图形测试使用空的隔离扩展目录；`DUAL_MIND_SKIP_NATIVE_UI=1` 只运行 Webview 套件，随后可单独执行 `node scripts/verify-sidebar.mjs`。这些开关本身不提供操作系统级内存配额。
 
-运行 `npm run package` 时设置 `DUAL_MIND_PACKAGE_PATH=release/dual-mind-0.0.8-candidate.vsix`，可生成独立候选包并保留默认安装包。打包不会自动安装或发布。
+运行 `npm run package` 时设置 `DUAL_MIND_PACKAGE_PATH=release/dual-mind-0.0.9-candidate.vsix`，可将候选包输出到独立路径。
 
 ## 常见问题
 

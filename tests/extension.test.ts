@@ -22,6 +22,7 @@ suite('DualMind extension host', () => {
       'dualMind.newTask',
       'dualMind.selectTask',
       'dualMind.alignPanelCenter',
+      'dualMind.openTaskArtifacts',
     ]) {
       assert.ok(commands.includes(command));
     }
