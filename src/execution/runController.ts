@@ -378,7 +378,10 @@ export async function boundary(this: ExecutionRuntime, a: Active, phase: RunStat
     throw new OperationError('executionStopped');
   }
   if (a.summary.git) {
-    await this.workspaces.binding(a.summary.taskId, a.summary.git);
+    await this.workspaces.binding(a.summary.taskId, a.summary.git, a.controller.signal);
+    if (a.controller.signal.aborted || this.disposed) {
+      throw new OperationError('executionStopped');
+    }
   }
   if (a.summary.status !== phase) {
     await this.state(a, phase);
@@ -708,14 +711,21 @@ export async function execute(this: ExecutionRuntime, a: Active) {
     await this.boundary(a, a.recovering ? 'recovering' : 'preparing');
     await this.recoveryStep(a, 'workspace');
     const binding = a.summary.git ?? a.continuation?.git;
+    const signal = a.controller.signal;
     const workspace = binding
-      ? await this.workspaces.binding(a.summary.taskId, binding)
-      : await this.workspaces.prepare(a.summary.taskId, a.input.task.git, a.input.task.name);
+      ? await this.workspaces.binding(a.summary.taskId, binding, signal)
+      : await this.workspaces.prepare(
+          a.summary.taskId,
+          a.input.task.git,
+          a.input.task.name,
+          undefined,
+          signal,
+        );
     a.summary.git = workspace;
     a.summary.directory = workspace.directory;
     a.summary.branch = workspace.branch;
-    a.writer = await this.workspaces.files(a.summary.taskId, 'worker', workspace);
-    a.reader = await this.workspaces.files(a.summary.taskId, 'reviewer', workspace);
+    a.writer = await this.workspaces.files(a.summary.taskId, 'worker', workspace, signal);
+    a.reader = await this.workspaces.files(a.summary.taskId, 'reviewer', workspace, signal);
     await this.persist(a);
     await this.recoveryStep(a, 'environment');
     a.summary.recovery = {
@@ -738,7 +748,7 @@ export async function execute(this: ExecutionRuntime, a: Active) {
       this.pythonObserver(a),
     );
     try {
-      const environment = await a.environment.resolve(workspace.directory, a.controller.signal);
+      const environment = await a.environment.resolve(workspace.directory, signal);
       a.summary.environment = this.redact(a, environment.summary) as typeof environment.summary;
       await this.operation(a, {
         ...environmentOperation,

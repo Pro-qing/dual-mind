@@ -2,10 +2,12 @@ import { taskBranchSlug, taskBranchName, branchSuffixLengths } from '../../src/g
 import { realpath } from 'node:fs/promises';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { getEventListeners } from 'node:events';
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, chmod } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GitProcess } from '../../src/git/process';
+import { toAppError } from '../../src/shared/errors';
 import {
   TaskWorkspaces,
   taskGitStorageKey,
@@ -308,6 +310,155 @@ test('limits process output and time, and does not inherit repository redirectio
     });
   }
 });
+
+test('detects gitlinks at the end of a large index or target tree', async (t) => {
+  const h = await harness(t);
+  const limit = 512;
+  const git = new GitProcess({ env: h.env, maxBytes: limit });
+  const workspaces = new TaskWorkspaces(h.ports, git);
+  for (let i = 0; i < 16; i++) {
+    await writeFile(join(h.repo, `${'entry-'.repeat(10)}${i}`), 'tracked');
+  }
+  await h.run('add', '.');
+  await h.run('commit', '-m', 'many paths');
+  const head = (await h.run('rev-parse', 'HEAD')).trim();
+  assert.equal((await workspaces.branches()).dirty, false);
+  assert.equal(await git.hasIndexSubmodules(h.repo), false);
+  assert.equal(await git.hasTreeSubmodules(h.repo, head), false);
+
+  await h.run('switch', '-c', 'with-gitlink');
+  await h.run('update-index', '--add', '--cacheinfo', `160000,${head},zz-last`);
+  assert.ok((await h.run('ls-files', '--stage', '-z')).indexOf('160000 ') > limit);
+  await assert.rejects(workspaces.branches(), { code: 'submodulesUnsupported' });
+  await h.run('commit', '-m', 'gitlink');
+  assert.ok((await h.run('ls-tree', '-r', '-z', 'HEAD')).indexOf('160000 ') > limit);
+  await h.run('switch', 'main');
+  for (const strategy of [
+    { mode: 'managed', baseBranch: 'with-gitlink' },
+    { mode: 'branch', branch: 'with-gitlink' },
+  ] as const) {
+    await assert.rejects(workspaces.prepare(await h.task(), strategy), {
+      code: 'submodulesUnsupported',
+    });
+  }
+  assert.equal(h.f.workspace.values.has(taskGitStorageKey), false);
+});
+
+test('large porcelain status preserves the direct and managed workspace policies', async (t) => {
+  const h = await harness(t);
+  const limit = 512;
+  const git = new GitProcess({ env: h.env, maxBytes: limit });
+  const workspaces = new TaskWorkspaces(h.ports, git);
+  const renamed = process.platform === 'win32' ? 'renamed 中文.txt' : 'renamed\t中文\n.txt';
+  await h.run('config', 'status.renames', 'true');
+  await h.run('mv', 'file.txt', renamed);
+  await writeFile(join(h.repo, renamed), 'also unstaged');
+  for (let i = 0; i < 16; i++) {
+    await writeFile(join(h.repo, `untracked-${'x'.repeat(48)}${i}`), 'unchanged user data');
+  }
+  const args = ['status', '--porcelain=v1', '-z', '--untracked-files=all'];
+  const before = await h.run(...args);
+  assert.ok(Buffer.byteLength(before) > limit);
+  assert.ok(before.includes(`RM ${renamed}\0file.txt\0`));
+  assert.match(before, /\?\? untracked-/);
+  assert.equal((await workspaces.branches()).dirty, true);
+  await assert.rejects(workspaces.prepare(await h.task(), { mode: 'current' }), {
+    code: 'dirtyRepository',
+  });
+  await assert.rejects(git.checked(args, h.repo), { code: 'outputTooLarge' });
+  const prepared = await workspaces.prepare(await h.task());
+  assert.equal(await readFile(join(prepared.directory, 'file.txt'), 'utf8'), 'baseline\n');
+  assert.equal(await h.run(...args), before);
+});
+
+test(
+  'streams Git records across chunks and settles only on successful complete output',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const h = await harness(t);
+    const executable = join(h.root, 'fixture-git');
+    await writeFile(
+      executable,
+      String.raw`#!/bin/sh
+case " $* " in
+  *" config --null "*) exit 1 ;;
+esac
+case "$DUALMIND_TEST_GIT_RESPONSE" in
+  split)
+    printf 'R  new\t'
+    sleep 0.03
+    printf 'name\000old\nname'
+    sleep 0.03
+    printf '\000?? raw\377name\000'
+    ;;
+  nonzero)
+    printf '?? file\000'
+    exit 7
+    ;;
+  partial) printf '?? unexpected' ;;
+  rename) printf 'R  renamed\000' ;;
+  malformed)
+    printf '?? valid\000invalid\000'
+    exec sleep 30
+    ;;
+  record) printf '?? %040d\000' 0 ;;
+  stderr)
+    printf '%040d' 0 >&2
+    exec sleep 30
+    ;;
+  timeout)
+    printf '?? found\000'
+    exec sleep 30
+    ;;
+  twice)
+    printf '?? %020d\000?? %020d\000' 0 0
+    ;;
+esac
+`,
+      { mode: 0o700 },
+    );
+    const limit = 32;
+    const git = (response: string) =>
+      new GitProcess({
+        executable,
+        maxBytes: limit,
+        timeoutMs: response === 'timeout' ? 200 : 2000,
+        env: { ...h.env, DUALMIND_TEST_GIT_RESPONSE: response },
+      });
+    assert.equal(await git('split').hasChanges(h.repo), true);
+    assert.equal(await git('twice').hasChanges(h.repo), true);
+    await assert.rejects(git('twice').checkedBytes(['status'], h.repo), { code: 'outputTooLarge' });
+    for (const response of ['nonzero', 'partial', 'rename', 'malformed']) {
+      await assert.rejects(git(response).hasChanges(h.repo), { code: 'gitFailed' });
+    }
+    await assert.rejects(git('record').hasChanges(h.repo), { code: 'outputTooLarge' });
+    await assert.rejects(git('stderr').hasChanges(h.repo), (error: unknown) => {
+      const fault = toAppError(error);
+      assert.equal(fault.code, 'outputTooLarge');
+      assert.deepEqual(fault.params, {
+        gitCommand: 'status',
+        gitPhase: 'command',
+        stdoutBytes: 0,
+        stderrBytes: 40,
+        limitBytes: limit,
+      });
+      return true;
+    });
+    const controller = new AbortController();
+    await assert.rejects(git('timeout').hasChanges(h.repo, controller.signal), {
+      code: 'gitTimeout',
+    });
+    assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
+    controller.abort('private abort reason');
+    await assert.rejects(git('split').hasChanges(h.repo, controller.signal), {
+      code: 'executionStopped',
+    });
+    await assert.rejects(
+      new GitProcess({ executable: join(h.root, 'no-git') }).hasChanges(h.repo),
+      { code: 'gitUnavailable' },
+    );
+  },
+);
 
 test('preserves unrelated directories and refuses redirected task storage before touching the source', async (t) => {
   const h = await harness(t);

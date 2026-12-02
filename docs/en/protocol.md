@@ -6,7 +6,7 @@
 
 **Current capabilities:** [worktrees, context summaries and artifact operations](./task-lifecycle.md), together with [tool-error handling](./tool-errors.md), were introduced in 0.0.6 with host and frontend support. [Scenes 30–34](./task-lifecycle-proposal.md) and [scenes 35–37](./tool-errors-proposal.md) retain their original approval and implementation records.
 
-**Source version 0.1.5 · Prepared locally on December 2, 2026.** [Version notes](./release-notes-0.1.5.md)
+**Source version 0.1.7 · Prepared locally on December 2, 2026.** [Version notes](./release-notes-0.1.7.md)
 
 ## Page state and error compatibility
 

@@ -1,5 +1,7 @@
 import { PythonDiscovery } from '../../src/execution/python';
 import { BundledTools } from '../../src/execution/bundledTools';
+import { execFileSync } from 'node:child_process';
+import { statSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { test, type TestContext } from 'node:test';
@@ -10,7 +12,11 @@ import { join, resolve } from 'node:path';
 import { fixture, taskInput } from './fixtures';
 import { modelServer } from './modelServer';
 import { GitProcess } from '../../src/git/process';
-import { TaskWorkspaces } from '../../src/git/taskWorkspaces';
+import {
+  TaskWorkspaces,
+  taskGitStorageKey,
+  type TaskGitWorkspace,
+} from '../../src/git/taskWorkspaces';
 import { OperationError } from '../../src/shared/errors';
 import type { EditorContext } from '../../src/shared/editor';
 import { ExecutionService } from '../../src/execution/service';
@@ -58,6 +64,7 @@ async function setup(
     splitCommandOutput?: boolean;
     contextOverflow?: { once: boolean; summaryFailure?: boolean; large: boolean };
     git?: import('../../src/shared/model').GitStrategy;
+    workspaceGit?: ConstructorParameters<typeof GitProcess>[0];
     flip?: boolean;
     reviewProtocol?: Protocol;
     reviewReplies?: readonly ReviewReply[];
@@ -106,7 +113,8 @@ async function setup(
   await mkdir(storage);
   const config = join(root, 'gitconfig');
   await writeFile(config, '');
-  const git = new GitProcess({ env: { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' } });
+  const gitEnv = { GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' };
+  const git = new GitProcess({ env: gitEnv });
   for (const args of [
     ['init'],
     ['symbolic-ref', 'HEAD', 'refs/heads/main'],
@@ -737,7 +745,9 @@ async function setup(
       trusted: () => true,
       taskExists: async (id) => (await f.store.snapshot()).tasks.some((item) => item.id === id),
     },
-    git,
+    options.workspaceGit
+      ? new GitProcess({ ...options.workspaceGit, env: { ...gitEnv, ...options.workspaceGit.env } })
+      : git,
   );
   let commands = 0;
   const runner: CommandRunner = {
@@ -835,6 +845,7 @@ async function setup(
     runner,
     python,
     git,
+    gitEnv,
     service,
     records,
     captured,
@@ -846,6 +857,140 @@ async function setup(
     hasRequest: () => Boolean(release),
   };
 }
+
+test('task creation and execution prepare a clean repository with Git listings beyond 2 MiB', async (t) => {
+  const h = await setup(t, { readingOnly: true, slow: true });
+  const blob = (await h.git.checked(['rev-parse', 'HEAD:file.txt'], h.repo)).trim();
+  const fileName = (index: number) => `tracked-${String(index).padStart(5, '0')}-${'a'.repeat(70)}`;
+  const fileCount = 17000;
+  const index = Array.from(
+    { length: fileCount },
+    (_, i) => `100644 ${blob}\t${fileName(i)}\0`,
+  ).join('');
+  execFileSync('git', ['update-index', '-z', '--index-info'], {
+    cwd: h.repo,
+    env: {
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
+      ...h.gitEnv,
+    },
+    input: index,
+  });
+  await h.git.checked(['commit', '-m', 'large fixture'], h.repo);
+  await h.git.checked(['checkout-index', '--all', '--force', '--index'], h.repo);
+  for (const args of [
+    ['ls-files', '--stage', '-z'],
+    ['ls-tree', '-r', '-z', 'HEAD'],
+  ]) {
+    await assert.rejects(h.git.checked(args, h.repo), { code: 'outputTooLarge' });
+  }
+  const { repository } = await h.service.request({ kind: 'git.branches' });
+  assert.equal(repository?.currentBranch, 'main');
+  assert.equal(repository?.dirty, false);
+
+  await h.service.request({ kind: 'start', taskId: h.task.id });
+  await waitUntil(() => h.hasRequest() || terminalStatuses.includes(h.records.runs[0].status));
+  const run = h.records.runs[0];
+  assert.ok(h.hasRequest(), run.error);
+  assert.equal(run.git?.phase, 'ready');
+  assert.equal(h.captured[0]?.agent, 'reviewer');
+  assert.equal(await readFile(join(run.directory!, fileName(fileCount - 1)), 'utf8'), 'baseline');
+  await h.service.request({ kind: 'stop', runId: run.id });
+  assert.equal(run.status, 'stopped');
+});
+
+test(
+  'stopping execution cancels Git during workspace preparation and retains the preparation record',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const fake = await mkdtemp(join(tmpdir(), 'dualmind-slow-git-'));
+    t.after(() => rm(fake, { recursive: true, force: true }));
+    const executable = join(fake, 'sleeping-git');
+    const marker = join(fake, 'pid');
+    await writeFile(
+      executable,
+      `#!/bin/sh
+case " $* " in
+  *" rev-parse HEAD "*)
+    if [ ! -e "$DUALMIND_TEST_GIT_PID" ]; then
+      printf '%s\\n' "$$" > "$DUALMIND_TEST_GIT_PID"
+      exec sleep 30
+    fi
+    ;;
+esac
+exec git "$@"
+`,
+      { mode: 0o700 },
+    );
+    const h = await setup(t, {
+      slow: true,
+      workspaceGit: { executable, env: { DUALMIND_TEST_GIT_PID: marker } },
+    });
+    const sourceHead = await h.git.checked(['rev-parse', 'HEAD'], h.repo);
+    await h.service.request({ kind: 'start', taskId: h.task.id });
+    const run = h.records.runs[0];
+    await waitUntil(() => Boolean(statSync(marker, { throwIfNoEntry: false })?.size));
+    const pid = Number((await readFile(marker, 'utf8')).trim());
+    assert.ok(pid > 0);
+    process.kill(pid, 0);
+    const preparation = () =>
+      h.f.workspace.get<{ entries: TaskGitWorkspace[] }>(taskGitStorageKey, { entries: [] })
+        .entries[0];
+    assert.equal(preparation().phase, 'preparing');
+    const directory = preparation().directory;
+
+    await h.service.request({ kind: 'stop', runId: run.id });
+    assert.equal(run.status, 'stopped');
+    assert.equal(run.fault?.code, 'executionStopped');
+    assert.equal(run.fault.params?.gitCommand, 'rev-parse');
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    assert.equal(preparation().phase, 'preparing');
+    assert.equal(h.captured.length, 0);
+    assert.equal(await h.git.checked(['rev-parse', 'HEAD'], h.repo), sourceHead);
+    assert.equal(await readFile(join(directory, 'file.txt'), 'utf8'), 'baseline');
+
+    await h.service.request({ kind: 'start', taskId: h.task.id });
+    await waitUntil(h.hasRequest);
+    assert.equal(preparation().phase, 'ready');
+    assert.equal(h.records.runs[0].directory, directory);
+    await h.service.request({ kind: 'stop', runId: h.records.runs[0].id });
+  },
+);
+
+test('workspace preparation persists safe Git diagnostics and still reads older faults', async (t) => {
+  const limit = 512;
+  const h = await setup(t, { workspaceGit: { maxBytes: limit } });
+  const key = `filter.${'private-filter-'.repeat(50)}.clean`;
+  await h.git.checked(['config', key, 'private-config-value'], h.repo);
+  await h.service.request({ kind: 'start', taskId: h.task.id });
+  const run = h.records.runs[0];
+  await waitUntil(() => run.status === 'failed');
+  assert.equal(h.captured.length, 0);
+  const faultEvent = (await h.records.history(run.id)).find((event) => event.kind === 'error');
+  assert.ok(faultEvent);
+  assert.equal(faultEvent.taskId, h.task.id);
+  assert.equal(faultEvent.runId, run.id);
+  assert.equal(faultEvent.fault?.code, 'outputTooLarge');
+  assert.deepEqual(faultEvent.fault.params, {
+    gitCommand: 'config',
+    gitPhase: 'preflight',
+    stdoutBytes: Buffer.byteLength(key) + 1,
+    stderrBytes: 0,
+    limitBytes: limit,
+  });
+  assert.doesNotMatch(JSON.stringify(faultEvent), /private-filter|private-config-value/);
+  assert.ok(!JSON.stringify(faultEvent).includes(h.repo));
+  const historicalFault = {
+    code: 'outputTooLarge',
+    details: 'Git output exceeds the size limit; no partial result was returned.',
+  } as const;
+  const legacySequence = run.sequence + 1;
+  await h.records.event({ ...faultEvent, sequence: legacySequence, fault: historicalFault });
+  assert.deepEqual(
+    (await h.records.history(run.id)).find((event) => event.sequence === legacySequence)?.fault,
+    historicalFault,
+  );
+});
+
 for (const flip of [false, true]) {
   test(`executes two isolated agents across protocols, fixes failed checks and preserves source (flip=${flip})`, async (t) => {
     const h = await setup(t, { flip });

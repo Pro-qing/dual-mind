@@ -13,7 +13,7 @@ import { lstat, mkdir, open, realpath, rename, unlink, readlink } from 'node:fs/
 import * as path from 'node:path';
 import type { GitStrategy, RepositoryInfo } from '../shared/model';
 import type { StateStorage } from '../core/store';
-import { GitProcess, GitTaskError } from './process';
+import { checkGitCancellation, GitProcess, GitTaskError } from './process';
 import { localPathKey, sameLocalPath } from './pathIdentity';
 import { taskFileLimit } from '../shared/editor';
 
@@ -60,6 +60,15 @@ export async function serialized<T>(key: string, action: () => Promise<T>): Prom
 }
 function fail(code: ConstructorParameters<typeof GitTaskError>[0], message: string): never {
   throw new GitTaskError(code, message);
+}
+function preparationFailed(error: unknown, message: string): never {
+  if (error instanceof OperationError && error.code !== 'gitFailed') {
+    throw error;
+  }
+  if (error instanceof GitTaskError) {
+    throw new GitTaskError(error.code, message, error.diagnostic);
+  }
+  fail('gitFailed', message);
 }
 async function exists(file: string): Promise<boolean> {
   try {
@@ -155,7 +164,8 @@ export class TaskWorkspaces {
     }
     return structuredClone(record);
   }
-  private async source(taskId?: string): Promise<TaskSource> {
+  private async source(taskId?: string, signal?: AbortSignal): Promise<TaskSource> {
+    checkGitCancellation(signal);
     if (!this.ports.trusted()) {
       fail('workspaceUntrusted', 'Trust this workspace before preparing development files.');
     }
@@ -170,9 +180,9 @@ export class TaskWorkspaces {
         'Open one local repository folder; multi-folder workspaces are not supported yet.',
       );
     }
-    await this.git.version();
+    await this.git.version(signal);
     const folder = await realpath(folders[0]);
-    const top = await this.git.run(['rev-parse', '--show-toplevel'], folder);
+    const top = await this.git.run(['rev-parse', '--show-toplevel'], folder, signal);
     if (top.code) {
       fail(
         'notRepository',
@@ -186,14 +196,13 @@ export class TaskWorkspaces {
     const commonDir = await realpath(
       path.resolve(
         repository,
-        (await this.git.checked(['rev-parse', '--git-common-dir'], repository)).trim(),
+        (await this.git.checked(['rev-parse', '--git-common-dir'], repository, signal)).trim(),
       ),
     );
     const parent = (
-      await this.git.checked(['rev-parse', '--show-superproject-working-tree'], repository)
+      await this.git.checked(['rev-parse', '--show-superproject-working-tree'], repository, signal)
     ).trim();
-    const index = await this.git.checked(['ls-files', '--stage', '-z'], repository);
-    if (parent || index.split('\0').some((entry) => entry.startsWith('160000 '))) {
+    if (parent || (await this.git.hasIndexSubmodules(repository, signal))) {
       fail('submodulesUnsupported', 'Submodules are not supported by task workspaces yet.');
     }
     const resolvedStorage = path.resolve(storage);
@@ -249,7 +258,8 @@ export class TaskWorkspaces {
     }
     return structuredClone(data);
   }
-  private async save(record: TaskGitWorkspace): Promise<void> {
+  private async save(record: TaskGitWorkspace, signal?: AbortSignal): Promise<void> {
+    checkGitCancellation(signal);
     const data = this.registry();
     data.entries = [
       ...data.entries.filter((entry) => entry.taskId !== record.taskId),
@@ -264,7 +274,8 @@ export class TaskWorkspaces {
       );
     }
   }
-  private async verify(record: TaskGitWorkspace): Promise<void> {
+  private async verify(record: TaskGitWorkspace, signal?: AbortSignal): Promise<void> {
+    checkGitCancellation(signal);
     const directory = record.directory;
     if (
       !(await exists(directory)) ||
@@ -276,9 +287,13 @@ export class TaskWorkspaces {
         `Task directory is missing or redirected: ${directory}. Nothing was reset or removed.`,
       );
     }
-    const top = await this.git.run(['rev-parse', '--show-toplevel'], directory);
-    const common = await this.git.run(['rev-parse', '--git-common-dir'], directory);
-    const branch = await this.git.run(['symbolic-ref', '--quiet', '--short', 'HEAD'], directory);
+    const top = await this.git.run(['rev-parse', '--show-toplevel'], directory, signal);
+    const common = await this.git.run(['rev-parse', '--git-common-dir'], directory, signal);
+    const branch = await this.git.run(
+      ['symbolic-ref', '--quiet', '--short', 'HEAD'],
+      directory,
+      signal,
+    );
     if (
       top.code ||
       common.code ||
@@ -294,7 +309,8 @@ export class TaskWorkspaces {
     }
     if (
       record.headCommit &&
-      (await this.git.checked(['rev-parse', 'HEAD'], directory)).trim() !== record.headCommit
+      (await this.git.checked(['rev-parse', 'HEAD'], directory, signal)).trim() !==
+        record.headCommit
     ) {
       fail(
         'workspaceChanged',
@@ -304,6 +320,7 @@ export class TaskWorkspaces {
     const ancestry = await this.git.run(
       ['merge-base', '--is-ancestor', record.baseCommit, 'HEAD'],
       directory,
+      signal,
     );
     if (ancestry.code) {
       fail(
@@ -312,7 +329,7 @@ export class TaskWorkspaces {
       );
     }
     const registered = (
-      await this.git.checked(['worktree', 'list', '--porcelain'], directory)
+      await this.git.checked(['worktree', 'list', '--porcelain'], directory, signal)
     ).split('\n\n');
     if (
       !registered.some(
@@ -364,12 +381,7 @@ export class TaskWorkspaces {
           .filter(Boolean)
           .map((line) => line.split(' ')),
       ),
-      dirty: Boolean(
-        await this.git.checked(
-          ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
-          repository,
-        ),
-      ),
+      dirty: await this.git.hasChanges(repository),
       currentBranch: current.stdout.trim(),
       branches: (
         await this.git.checked(
@@ -382,8 +394,12 @@ export class TaskWorkspaces {
         .filter(Boolean),
     };
   }
-  async binding(taskId: string, expected?: TaskGitWorkspace): Promise<TaskGitWorkspace> {
-    const source = await this.source(taskId);
+  async binding(
+    taskId: string,
+    expected?: TaskGitWorkspace,
+    signal?: AbortSignal,
+  ): Promise<TaskGitWorkspace> {
+    const source = await this.source(taskId, signal);
     const registered = this.registry().entries.find((entry) => entry.taskId === taskId);
     const record = expected ?? registered;
     if (registered?.lifecycle === 'cleaned') {
@@ -407,13 +423,14 @@ export class TaskWorkspaces {
     if (!sameLocalPath(record.directory, boundDirectory(source, registered))) {
       fail('workspaceChanged', 'Task directory changed.');
     }
-    await this.verify(record);
+    await this.verify(record, signal);
     return structuredClone(record);
   }
   private async prepareDirect(
     taskId: string,
     strategy: GitStrategy,
     source: RepositoryPaths,
+    signal?: AbortSignal,
   ): Promise<TaskGitWorkspace> {
     const repository = source.repository;
     const previous = this.registry().entries.find((entry) => entry.taskId === taskId);
@@ -426,21 +443,20 @@ export class TaskWorkspaces {
         `Task is already bound to ${previous.directory}; it cannot be moved automatically.`,
       );
     }
-    const head = await this.git.run(['rev-parse', '--verify', 'HEAD^{commit}'], repository);
+    const head = await this.git.run(['rev-parse', '--verify', 'HEAD^{commit}'], repository, signal);
     if (head.code) {
       fail('noCommit', 'Commit the repository before preparing a task.');
     }
-    const current = await this.git.run(['symbolic-ref', '--quiet', '--short', 'HEAD'], repository);
+    const current = await this.git.run(
+      ['symbolic-ref', '--quiet', '--short', 'HEAD'],
+      repository,
+      signal,
+    );
     if (current.code) {
       fail('detachedHead', 'Check out a named branch before starting.');
     }
     const clean = async () => {
-      if (
-        await this.git.checked(
-          ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
-          repository,
-        )
-      ) {
+      if (await this.git.hasChanges(repository, signal)) {
         fail(
           'dirtyRepository',
           'Every direct execution requires a clean directory. Commit or handle staged, unstaged and untracked changes manually.',
@@ -451,12 +467,16 @@ export class TaskWorkspaces {
     const branch = strategy.mode === 'branch' ? strategy.branch : current.stdout.trim();
     if (
       branch.startsWith('-') ||
-      (await this.git.run(['check-ref-format', `refs/heads/${branch}`], repository)).code
+      (await this.git.run(['check-ref-format', `refs/heads/${branch}`], repository, signal)).code
     ) {
       fail('workspaceConflict', 'Choose a valid existing local branch.');
     }
     const ref = `refs/heads/${branch}`;
-    const target = await this.git.run(['rev-parse', '--verify', `${ref}^{commit}`], repository);
+    const target = await this.git.run(
+      ['rev-parse', '--verify', `${ref}^{commit}`],
+      repository,
+      signal,
+    );
     if (target.code) {
       fail('workspaceConflict', `Local branch does not exist: ${branch}`);
     }
@@ -471,14 +491,12 @@ export class TaskWorkspaces {
         `Interrupted preparation no longer matches ${previous.branch} at ${previous.directory}; inspect the retained registration before retrying.`,
       );
     }
-    if (
-      (await this.git.checked(['ls-tree', '-r', '-z', target.stdout.trim()], repository))
-        .split('\0')
-        .some((entry) => entry.startsWith('160000 '))
-    ) {
+    if (await this.git.hasTreeSubmodules(repository, target.stdout.trim(), signal)) {
       fail('submodulesUnsupported', 'The target branch contains unsupported submodules.');
     }
-    const occupied = (await this.git.checked(['worktree', 'list', '--porcelain'], repository))
+    const occupied = (
+      await this.git.checked(['worktree', 'list', '--porcelain'], repository, signal)
+    )
       .split('\n\n')
       .some(
         (block) =>
@@ -506,24 +524,25 @@ export class TaskWorkspaces {
       headCommit: target.stdout.trim(),
       phase: 'preparing',
     };
-    await this.save(record);
+    await this.save(record, signal);
     if (branch !== current.stdout.trim()) {
       try {
         await this.git.checked(
           ['switch', '--no-guess', '--no-overwrite-ignore', '--', branch],
           repository,
+          signal,
         );
       } catch (error) {
-        throw new GitTaskError(
-          error instanceof GitTaskError ? error.code : 'gitFailed',
-          `Cannot switch to ${branch} at ${repository}. Check ignored-file conflicts and branch occupancy; files and preparation intent were preserved.`,
+        preparationFailed(
+          error,
+          'Cannot switch branches. Check ignored-file conflicts and branch occupancy. The preparation record was retained.',
         );
       }
     }
     await clean();
-    await this.verify(record);
+    await this.verify(record, signal);
     record.phase = 'ready';
-    await this.save(record);
+    await this.save(record, signal);
     return structuredClone(record);
   }
   async prepare(
@@ -531,10 +550,12 @@ export class TaskWorkspaces {
     strategy?: GitStrategy,
     taskName = 'task',
     snapshot?: SavedArtifact,
+    signal?: AbortSignal,
   ): Promise<TaskGitWorkspace> {
-    const source = await this.source(taskId);
+    const source = await this.source(taskId, signal);
     return serialized(`repository:${localPathKey(source.commonDir)}`, () =>
       serialized(`registry:${localPathKey(source.storage)}`, async () => {
+        checkGitCancellation(signal);
         // Recheck task/trust after waiting, before any filesystem or Git mutation.
         if (!this.ports.trusted() || !(await this.ports.taskExists(taskId))) {
           fail('accessDenied', 'Task or workspace access changed while preparing.');
@@ -550,7 +571,7 @@ export class TaskWorkspaces {
             mode: 'managed' as const,
           };
         if (selected.mode !== 'managed') {
-          return this.prepareDirect(taskId, selected, source);
+          return this.prepareDirect(taskId, selected, source, signal);
         }
         let record = this.registry().entries.find((entry) => entry.taskId === taskId);
         if (
@@ -569,16 +590,14 @@ export class TaskWorkspaces {
           throw new OperationError('artifactChanged');
         }
         if (record && (await exists(directory))) {
-          await this.verify(record);
+          await this.verify(record, signal);
+          const headCommit = (
+            await this.git.checked(['rev-parse', 'HEAD'], directory, signal)
+          ).trim();
           // A partial checkout is never promoted to ready automatically.
           if (
             record.phase === 'preparing' &&
-            ((await this.git.checked(['rev-parse', 'HEAD'], directory)).trim() !==
-              record.baseCommit ||
-              (await this.git.checked(
-                ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
-                directory,
-              )))
+            (headCommit !== record.baseCommit || (await this.git.hasChanges(directory, signal)))
           ) {
             fail(
               'workspaceChanged',
@@ -586,11 +605,8 @@ export class TaskWorkspaces {
             );
           }
           record.phase = 'ready';
-          await this.save(record);
-          return {
-            ...structuredClone(record),
-            headCommit: (await this.git.checked(['rev-parse', 'HEAD'], directory)).trim(),
-          };
+          await this.save(record, signal);
+          return { ...structuredClone(record), headCommit };
         }
         if (record?.phase === 'ready') {
           fail(
@@ -601,6 +617,7 @@ export class TaskWorkspaces {
         const head = await this.git.run(
           ['rev-parse', '--verify', 'HEAD^{commit}'],
           source.repository,
+          signal,
         );
         if (head.code) {
           fail('noCommit', 'Commit the repository before preparing a task.');
@@ -608,6 +625,7 @@ export class TaskWorkspaces {
         const branch = await this.git.run(
           ['symbolic-ref', '--quiet', '--short', 'HEAD'],
           source.repository,
+          signal,
         );
         if (branch.code) {
           fail('detachedHead', 'Check out a named source branch before preparing a task.');
@@ -615,8 +633,13 @@ export class TaskWorkspaces {
         const baseBranch = snapshot?.sourceBranch ?? selected.baseBranch ?? branch.stdout.trim();
         if (
           baseBranch.startsWith('-') ||
-          (await this.git.run(['check-ref-format', `refs/heads/${baseBranch}`], source.repository))
-            .code
+          (
+            await this.git.run(
+              ['check-ref-format', `refs/heads/${baseBranch}`],
+              source.repository,
+              signal,
+            )
+          ).code
         ) {
           fail('workspaceConflict', 'Choose a valid existing local base branch.');
         }
@@ -634,6 +657,7 @@ export class TaskWorkspaces {
             snapshot ? `${snapshot.headRef}^{commit}` : `refs/heads/${baseBranch}^{commit}`,
           ],
           source.repository,
+          signal,
         );
         if (snapshot && base.stdout.trim() !== snapshot.head) {
           throw new OperationError('artifactChanged');
@@ -641,11 +665,7 @@ export class TaskWorkspaces {
         if (base.code) {
           fail('workspaceConflict', 'The selected local base branch no longer exists.');
         }
-        if (
-          (await this.git.checked(['ls-tree', '-r', '-z', base.stdout.trim()], source.repository))
-            .split('\0')
-            .some((entry) => entry.startsWith('160000 '))
-        ) {
+        if (await this.git.hasTreeSubmodules(source.repository, base.stdout.trim(), signal)) {
           fail('submodulesUnsupported', 'The base branch contains unsupported submodules.');
         }
         if (!record) {
@@ -656,10 +676,15 @@ export class TaskWorkspaces {
           let selectedBranch: { branch: string; suffixLength: 8 | 12 | 32 } | undefined;
           for (const suffixLength of branchSuffixLengths) {
             const candidate = taskBranchName(taskId, slug, suffixLength);
-            await this.git.checked(['check-ref-format', '--branch', candidate], source.repository);
+            await this.git.checked(
+              ['check-ref-format', '--branch', candidate],
+              source.repository,
+              signal,
+            );
             const existing = await this.git.run(
               ['show-ref', '--verify', '--quiet', `refs/heads/${candidate}`],
               source.repository,
+              signal,
             );
             if (existing.code === 1) {
               selectedBranch = { branch: candidate, suffixLength };
@@ -694,6 +719,7 @@ export class TaskWorkspaces {
               await this.git.run(
                 ['show-ref', '--verify', '--quiet', `refs/heads/${record.branch}`],
                 source.repository,
+                signal,
               )
             ).code !== 1
           ) {
@@ -702,12 +728,13 @@ export class TaskWorkspaces {
               `Unregistered branch or directory already exists: ${record.branch}, ${directory}.`,
             );
           }
-          await this.save(record);
+          await this.save(record, signal);
         } else if (
           (
             await this.git.run(
               ['show-ref', '--verify', '--quiet', `refs/heads/${record.branch}`],
               source.repository,
+              signal,
             )
           ).code !== 1
         ) {
@@ -717,6 +744,7 @@ export class TaskWorkspaces {
           );
         }
         const parentDirectory = path.dirname(directory);
+        checkGitCancellation(signal);
         await ensureDirectory(parentDirectory);
         const realParent = await realpath(parentDirectory);
         if (!sameLocalPath(realParent, parentDirectory) || within(source.repository, realParent)) {
@@ -738,34 +766,46 @@ export class TaskWorkspaces {
               record.baseCommit,
             ],
             source.repository,
+            signal,
           );
         } catch (error) {
-          throw new GitTaskError(
-            error instanceof GitTaskError ? error.code : 'gitFailed',
-            `Preparation failed for ${record.branch} at ${directory}. Resources and the preparation record were retained; inspect them before retrying.`,
+          preparationFailed(
+            error,
+            'Git could not create the task worktree. Inspect the retained resources and preparation record before retrying.',
           );
         }
-        await this.verify(record);
+        await this.verify(record, signal);
+        const headCommit = (
+          await this.git.checked(['rev-parse', 'HEAD'], directory, signal)
+        ).trim();
         record.phase = 'ready';
-        await this.save(record);
-        return {
-          ...structuredClone(record),
-          headCommit: (await this.git.checked(['rev-parse', 'HEAD'], directory)).trim(),
-        };
+        await this.save(record, signal);
+        return { ...structuredClone(record), headCommit };
       }),
     );
   }
-  files(taskId: string, role: 'worker', expected?: TaskGitWorkspace): Promise<TaskWriter>;
-  files(taskId: string, role: 'reviewer', expected?: TaskGitWorkspace): Promise<TaskReader>;
+  files(
+    taskId: string,
+    role: 'worker',
+    expected?: TaskGitWorkspace,
+    signal?: AbortSignal,
+  ): Promise<TaskWriter>;
+  files(
+    taskId: string,
+    role: 'reviewer',
+    expected?: TaskGitWorkspace,
+    signal?: AbortSignal,
+  ): Promise<TaskReader>;
   async files(
     taskId: string,
     role: 'worker' | 'reviewer',
     expected?: TaskGitWorkspace,
+    signal?: AbortSignal,
   ): Promise<TaskReader | TaskWriter> {
     if (role !== 'worker' && role !== 'reviewer') {
       fail('accessDenied', 'Unknown task role.');
     }
-    const record = await this.binding(taskId, expected);
+    const record = await this.binding(taskId, expected, signal);
     const registration = JSON.stringify(
       this.registry().entries.find((entry) => entry.taskId === taskId),
     );

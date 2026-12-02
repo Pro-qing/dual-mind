@@ -2,6 +2,11 @@
 
 [简体中文](./CHANGELOG.zh.md) · [Project home](./README.md)
 
+## 0.1.7 — Large Git repositories (locally prepared, 2026-12-02)
+
+- Stream submodule and uncommitted-change checks so large repositories can load their branch information and prepare task workspaces.
+- Cancel active Git commands when task preparation stops. Git errors record the command category, stage, observed output sizes and limit. [Version notes](./docs/en/release-notes-0.1.7.md)
+
 ## 0.1.5 — Review handoff and Worker recovery (locally prepared, 2026-12-02)
 
 - Finish acceptance when the reviewed artifacts are ready for the user to commit or merge. Show the handoff in the review card.

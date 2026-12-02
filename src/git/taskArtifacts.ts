@@ -624,10 +624,7 @@ export class TaskArtifacts {
         const directory = occupied
           ? record.repository
           : path.join(source.storage, 'integration-worktrees', operationId);
-        if (
-          occupied &&
-          (await this.git.checked(['status', '--porcelain=v1', '--untracked-files=all'], directory))
-        ) {
+        if (occupied && (await this.git.hasChanges(directory))) {
           throw new OperationError('dirtyRepository');
         }
         if ((await this.ref(record.repository, 'MERGE_HEAD')) && occupied) {
@@ -667,12 +664,7 @@ export class TaskArtifacts {
       if (now !== merge.targetHead) {
         return this.checkMergeRecord(record, entry);
       }
-      if (
-        await this.git.checked(
-          ['status', '--porcelain=v1', '--untracked-files=all'],
-          merge.directory,
-        )
-      ) {
+      if (await this.git.hasChanges(merge.directory)) {
         throw new OperationError('dirtyRepository');
       }
       if (
@@ -749,10 +741,7 @@ export class TaskArtifacts {
     if (
       captured.excluded.length ||
       captured.files.some((f) => !tracked.includes(f.path)) ||
-      (await this.git.checked(
-        ['status', '--porcelain=v1', '--untracked-files=all'],
-        merge.directory,
-      ))
+      (await this.git.hasChanges(merge.directory))
     ) {
       merge.directoryRetained = true;
       await this.save(entry);
