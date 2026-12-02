@@ -6,7 +6,7 @@
 
 **当前功能：**[工作树、上下文摘要与成果收尾](./task-lifecycle.md)及[工具错误处理](./tool-errors.md)的宿主与前端自 0.0.6 起提供。[场景 30–34](./task-lifecycle-proposal.md)与[场景 35–37](./tool-errors-proposal.md)保留原审核和实现记录。
 
-**当前源码版本 0.0.10 · 2026-12-01 在本地准备。** [版本说明](./release-notes-0.0.10.md)
+**当前源码版本 0.1.0 · 2026-12-02 在本地准备。** [版本说明](./release-notes-0.1.0.md)
 
 ## 主页、任务详情与错误信息
 
@@ -34,16 +34,16 @@ code --install-extension Pro-qing.dual-mind
 
 Preview 标记表示扩展仍处于早期开发阶段。当前使用 Marketplace 普通发布通道，无需选择预发布通道。该扩展 ID 后续公开更新会递增扩展版本，用户可通过 VS Code 正常更新扩展；GitHub 同步保留对应版本的 VSIX 和校验文件。
 
-## 安装本地 0.0.10 包
+## 安装本地 0.1.0 包
 
 在项目根目录校验本地安装包，校验通过后安装。
 
 ```bash
-(cd release && sha256sum --check dual-mind-0.0.10.vsix.sha256) &&
-  code --install-extension ./release/dual-mind-0.0.10.vsix
+(cd release && sha256sum --check dual-mind-0.1.0.vsix.sha256) &&
+  code --install-extension ./release/dual-mind-0.1.0.vsix
 ```
 
-也可在校验成功后使用 **Extensions: Install from VSIX...** 选择安装包。扩展 ID 为 `Pro-qing.dual-mind`。[版本说明](./release-notes-0.0.10.md)
+也可在校验成功后使用 **Extensions: Install from VSIX...** 选择安装包。扩展 ID 为 `Pro-qing.dual-mind`。[版本说明](./release-notes-0.1.0.md)
 
 ## 下载、校验和安装 VSIX
 

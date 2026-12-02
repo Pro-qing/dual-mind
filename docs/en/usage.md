@@ -6,7 +6,7 @@
 
 **Current capabilities:** [worktrees, context summaries and artifact operations](./task-lifecycle.md), together with [tool-error handling](./tool-errors.md), were introduced in 0.0.6 with host and frontend support. [Scenes 30–34](./task-lifecycle-proposal.md) and [scenes 35–37](./tool-errors-proposal.md) retain their original approval and implementation records.
 
-**Source version 0.0.10 · Prepared locally on December 1, 2026.** [Version notes](./release-notes-0.0.10.md)
+**Source version 0.1.0 · Prepared locally on December 2, 2026.** [Version notes](./release-notes-0.1.0.md)
 
 ## Home, task detail, and errors
 
@@ -34,16 +34,16 @@ If you installed the old development identity, follow the Preview 1 switching in
 
 The Preview label identifies this extension's early development stage. It uses the regular Marketplace channel; selecting a pre-release channel is not required. Future published updates under the same ID will use higher extension versions and can be installed through VS Code's normal extension update flow. GitHub releases retain the corresponding VSIX and checksum.
 
-## Install the local 0.0.10 package
+## Install the local 0.1.0 package
 
 Verify the local package from the project root before installing it.
 
 ```bash
-(cd release && sha256sum --check dual-mind-0.0.10.vsix.sha256) &&
-  code --install-extension ./release/dual-mind-0.0.10.vsix
+(cd release && sha256sum --check dual-mind-0.1.0.vsix.sha256) &&
+  code --install-extension ./release/dual-mind-0.1.0.vsix
 ```
 
-You can also verify the checksum and select the VSIX with **Extensions: Install from VSIX...**. The extension ID is `Pro-qing.dual-mind`. [Version notes](./release-notes-0.0.10.md)
+You can also verify the checksum and select the VSIX with **Extensions: Install from VSIX...**. The extension ID is `Pro-qing.dual-mind`. [Version notes](./release-notes-0.1.0.md)
 
 ## Download, verify, and install a VSIX
 

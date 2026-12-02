@@ -2,6 +2,11 @@
 
 [简体中文](./CHANGELOG.zh.md) · [Project home](./README.md)
 
+## 0.1.0 — Command evidence validation (locally prepared, 2026-12-02)
+
+- Validate command evidence IDs against the current run and report the recorded IDs when a reference is unknown.
+- Match verification commands to command-based acceptance criteria. [Version notes](./docs/en/release-notes-0.1.0.md)
+
 ## 0.0.10 — Structured Reviewer acceptance (locally prepared, 2026-12-01)
 
 - Finish tasks from a valid structured review and pause after one failed correction. Continuing a paused review reuses the existing Worker submission and evidence. [Recovery guide](./docs/en/execution-recovery.md)
