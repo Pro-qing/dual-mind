@@ -2,11 +2,19 @@
 
 [English](../en/releasing.md) · [文档索引](./README.md)
 
-**当前源码版本 0.1.0 · 2026-12-02 在本地准备。** [版本说明](./release-notes-0.1.0.md)
+**当前源码版本 0.1.5 · 2026-12-02 在本地准备。** [版本说明](./release-notes-0.1.5.md)
+
+## 0.1.5 本地交付
+
+本地安装包为 `release/dual-mind-0.1.5.vsix`，校验文件为 `release/dual-mind-0.1.5.vsix.sha256`。[安装说明](./usage.md#安装本地-015-包)
+
+```bash
+(cd release && sha256sum --check dual-mind-0.1.5.vsix.sha256)
+```
 
 ## 0.1.0 本地交付
 
-本地安装包为 `release/dual-mind-0.1.0.vsix`，校验文件为 `release/dual-mind-0.1.0.vsix.sha256`。[安装说明](./usage.md#安装本地-010-包)
+本地安装包为 `release/dual-mind-0.1.0.vsix`，校验文件为 `release/dual-mind-0.1.0.vsix.sha256`。
 
 ```bash
 (cd release && sha256sum --check dual-mind-0.1.0.vsix.sha256)

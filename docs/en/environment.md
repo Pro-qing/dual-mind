@@ -2,7 +2,7 @@
 
 [简体中文](../zh/environment.md) · [Documentation](./README.md)
 
-**Source version 0.1.0 · Prepared locally on December 2, 2026.** [Version notes](./release-notes-0.1.0.md)
+**Source version 0.1.5 · Prepared locally on December 2, 2026.** [Version notes](./release-notes-0.1.5.md)
 
 ## Supported baseline
 

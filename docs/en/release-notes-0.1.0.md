@@ -11,4 +11,4 @@
 
 ## Local package
 
-The package is `release/dual-mind-0.1.0.vsix` and its checksum is `release/dual-mind-0.1.0.vsix.sha256`. [Installation](./usage.md#install-the-local-010-package)
+The package is `release/dual-mind-0.1.0.vsix` and its checksum is `release/dual-mind-0.1.0.vsix.sha256`. [Delivery record](./releasing.md#local-010-delivery)

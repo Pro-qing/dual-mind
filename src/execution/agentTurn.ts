@@ -1,6 +1,8 @@
 import { failureCount, toolFault, fatalToolFault } from './toolOutcomes';
 import {
   reviewCorrectionLimit,
+  toolPauseCounts,
+  workerCompletionMissLimit,
   type ToolBudget,
   type ToolOutcome,
   type ToolPause,
@@ -16,6 +18,7 @@ import {
   validateSubmission,
   validateReview,
   validateCommandCriteria,
+  reviewCompletionGuidance,
   type AgentPhase,
 } from './contracts';
 import { randomUUID } from 'node:crypto';
@@ -113,14 +116,13 @@ export function clearToolPause(this: ExecutionRuntime, a: Active) {
     if (pause.reason === 'reviewCorrectionExhausted') {
       budget.reviewCorrections = 0;
     }
+    if (pause.reason === 'workerCompletionExhausted') {
+      budget.workerCompletionMisses = 0;
+    }
   }
   a.recovery.corrections = 0;
   delete a.summary.toolPause;
-  if (
-    ['repeatedToolFailure', 'toolBatchRejected', 'reviewCorrectionExhausted'].includes(
-      a.summary.fault?.code ?? '',
-    )
-  ) {
+  if (Object.hasOwn(toolPauseCounts, a.summary.fault?.code ?? '')) {
     delete a.summary.fault;
     delete a.summary.error;
   }
@@ -138,7 +140,7 @@ export async function pauseForTools(
     budgetKey,
     tool: operation.name,
     operationId: operation.id,
-    count: reason === 'reviewCorrectionExhausted' ? reviewCorrectionLimit : 3,
+    count: toolPauseCounts[reason],
   };
   a.summary.fault = { code: reason };
   a.summary.error = errorText('en', a.summary.fault);
@@ -211,6 +213,9 @@ export async function toolResult(
     cleanOutcome,
   );
 }
+const workerCompletionReminder =
+  'Your response did not call finish_work. Submit the current artifacts and recorded evidence with finish_work. Include any blockers that affect acceptance. Reuse completed work and its evidence.';
+
 export async function agent(
   this: ExecutionRuntime,
   a: Active,
@@ -231,6 +236,9 @@ export async function agent(
   a.recovery.phase = phase;
   a.recovery.agent = agent;
   await this.persist(a);
+  if (phase === 'worker' && budget.workerCompletionMisses) {
+    history.push({ role: 'user', content: workerCompletionReminder });
+  }
   let workerFeedback = '';
   while (true) {
     if (agent === 'worker' && a.feedback.length && workerFeedback !== JSON.stringify(a.feedback)) {
@@ -411,12 +419,13 @@ export async function agent(
     await this.persist(a);
     history.push(...turn.output);
     if (!turn.calls.length) {
-      if (phase !== 'reviewer') {
+      if (phase !== 'worker' && phase !== 'reviewer') {
         throw new OperationError('completionMissing');
       }
+      const worker = phase === 'worker';
       const fault = { code: 'completionMissing' } as const;
       const operation = {
-        ...this.newOperation(a, 'tool', 'submit_review'),
+        ...this.newOperation(a, 'tool', worker ? 'finish_work' : 'submit_review'),
         requestId,
         status: 'failed' as const,
         result: { fault },
@@ -425,12 +434,19 @@ export async function agent(
       await this.emit(a, 'error', errorText('en', fault), agent, requestId, fault);
       history.push({
         role: 'user',
-        content:
-          'Your response did not call submit_review. Use submit_review to submit the structured review. Use pass + finish with confidence at least 0.8 and omit nextPlan when the whole task is complete. Use continue with a complete nextPlan when work remains.',
+        content: worker
+          ? workerCompletionReminder
+          : `Your response did not call submit_review. Use submit_review to submit the structured review. ${reviewCompletionGuidance}`,
       });
-      const attempts = countReviewFailure(budget);
-      if (attempts >= reviewCorrectionLimit) {
-        await this.pauseForTools(a, phase, budgetKey, operation, 'reviewCorrectionExhausted');
+      const reason = worker ? 'workerCompletionExhausted' : 'reviewCorrectionExhausted';
+      const attempts = worker
+        ? (budget.workerCompletionMisses = Math.min(
+            workerCompletionMissLimit,
+            (budget.workerCompletionMisses ?? 0) + 1,
+          ))
+        : countReviewFailure(budget);
+      if (attempts >= toolPauseCounts[reason]) {
+        await this.pauseForTools(a, phase, budgetKey, operation, reason);
       } else {
         await this.persist(a);
       }
@@ -608,6 +624,9 @@ export async function agent(
                 revision,
               } as unknown as WorkSubmission;
               validateSubmission(submission, a.summary.plan!, a.evidence);
+              if (budget.workerCompletionMisses) {
+                budget.workerCompletionMisses = 0;
+              }
               value = submission;
             } else {
               const review = {

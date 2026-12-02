@@ -1,5 +1,6 @@
 import { failedOutcome } from './toolOutcomes';
 import { acceptanceBlockers } from '../shared/acceptance';
+import { toolPauseCounts } from '../shared/toolOutcome';
 import { RecoveryStore } from './recovery';
 import { OperationError, errorText } from '../shared/errors';
 import { appendFile, mkdir, writeFile, readFile } from 'node:fs/promises';
@@ -429,9 +430,7 @@ export class RunRecords {
       errors: [...grouped.values()].filter((event) =>
         event.tool
           ? failedOutcome(event.tool)
-          : !['repeatedToolFailure', 'toolBatchRejected', 'reviewCorrectionExhausted'].includes(
-              event.fault?.code ?? '',
-            ) &&
+          : !Object.hasOwn(toolPauseCounts, event.fault?.code ?? '') &&
             (event.kind === 'error' ||
               Boolean(event.fault) ||
               (event.detail?.type === 'command' && !event.detail.command.ok)),

@@ -6,7 +6,7 @@
 
 **当前功能：**[工作树、上下文摘要与成果收尾](./task-lifecycle.md)及[工具错误处理](./tool-errors.md)的宿主与前端自 0.0.6 起提供。[场景 30–34](./task-lifecycle-proposal.md)与[场景 35–37](./tool-errors-proposal.md)保留原审核和实现记录。
 
-**当前源码版本 0.1.0 · 2026-12-02 在本地准备。** [版本说明](./release-notes-0.1.0.md)
+**当前源码版本 0.1.5 · 2026-12-02 在本地准备。** [版本说明](./release-notes-0.1.5.md)
 
 ## 页面状态与错误兼容
 
@@ -107,7 +107,7 @@ Webview 本地导航为 `{view: "home"}`、`{view: "task", taskId}` 或 `{view: 
 
 状态包括 preparing、planning、worker、checking、reviewer、answering、pausing、paused、stopping，以及终态 answered／stopped／completed／roundLimit／failed／interrupted。answered 仅表示答疑完成，不是验收通过。暂停仍占用工作区名额；停止须在取消请求和命令结束后确认。宿主重载将未完成执行标记中断，手动重新执行创建新执行 ID，不重放旧调用。宿主拒绝编辑活动任务及修改关联连接的地址／协议／密钥。删除活动任务先停止执行，再移除可见执行历史，保留 Git 成果。
 
-初始规划通过 `submit_plan` 下发方案，`finish_work` 提交成果，`submit_review` 返回包含证据、置信度、风险和下一步的 `pass`／`fail` 结论。任务以工具调用中的结论为准。宿主执行并记录已启用的附加检查。命令失败、未逐项引用验收条件及 Worker 报告的未解决项供 Reviewer 判断。Reviewer 使用只读工具。结束任务时提交 `pass`、`nextStep.action: "finish"` 和不低于 0.8 的置信度，并省略 `nextPlan`。宿主在记录验收前检查待处理反馈和审查时的成果指纹。`continue` 需要完整的后续方案。双方各自保留历史，用户通过宿主成果操作确认提交和合入。
+初始规划通过 `submit_plan` 下发方案，`finish_work` 提交成果，`submit_review` 返回包含证据、置信度、风险和下一步的 `pass`／`fail` 结论。任务以工具调用中的结论为准。宿主执行并记录已启用的附加检查。命令失败、未逐项引用验收条件及 Worker 报告的未解决项供 Reviewer 判断。Reviewer 使用只读工具。结束任务时提交 `pass`、`nextStep.action: "finish"` 和不低于 0.8 的置信度，并省略 `nextPlan`。宿主在记录验收前检查待处理反馈和审查时的成果指纹。`continue` 需要提供 Worker 可执行的完整后续方案。只剩人工提交或合入时，Reviewer 结束验收，并在 `nextStep.instructions` 中记录交接步骤。双方各自保留历史。
 
 ## 任务分支选择
 

@@ -30,6 +30,10 @@ export const errorMessages = {
     'The structured review remained invalid after one correction. The task is paused for human guidance.',
     '结构化验收在一次纠正后仍无效，任务已暂停等待人工指导。',
   ],
+  workerCompletionExhausted: [
+    'Worker missed finish_work again after one correction. Select Continue to resume from the saved Worker stage.',
+    'Worker 在一次纠正后仍未调用 finish_work。请选择「继续执行」，从保存的 Worker 阶段恢复。',
+  ],
   toolCallLimit: [
     'This phase reached its 200 tool-call budget. Saved work and evidence were retained.',
     '此阶段达到 200 次工具调用预算，已有修改与证据已保留。',
@@ -263,8 +267,8 @@ export const errorMessages = {
     '执行记录保存失败，请先检查任务目录，再重新执行。',
   ],
   completionMissing: [
-    'Model did not use the required completion tool. Select a model with tool calling support.',
-    '模型未使用必需的完成工具，请选择支持工具调用的模型。',
+    'The model did not call the completion tool required in this phase.',
+    '模型本轮缺少当前阶段要求的完成工具调用。',
   ],
   completionOrder: [
     'A completion tool must follow all other tools in the response.',

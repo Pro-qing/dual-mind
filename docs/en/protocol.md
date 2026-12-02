@@ -6,7 +6,7 @@
 
 **Current capabilities:** [worktrees, context summaries and artifact operations](./task-lifecycle.md), together with [tool-error handling](./tool-errors.md), were introduced in 0.0.6 with host and frontend support. [Scenes 30–34](./task-lifecycle-proposal.md) and [scenes 35–37](./tool-errors-proposal.md) retain their original approval and implementation records.
 
-**Source version 0.1.0 · Prepared locally on December 2, 2026.** [Version notes](./release-notes-0.1.0.md)
+**Source version 0.1.5 · Prepared locally on December 2, 2026.** [Version notes](./release-notes-0.1.5.md)
 
 ## Page state and error compatibility
 
@@ -107,7 +107,7 @@ Legacy task deletion retains the Git record, worktree and branch. New host opera
 
 Runs transition through preparing, planning, worker, checking, reviewer, answering, pausing, paused, stopping and the terminal statuses answered/stopped/completed/roundLimit/failed/interrupted. Answered indicates completion of a question reply, not acceptance. Paused runs occupy the workspace slot. Stop is acknowledged only after cancellation and command shutdown; host reload interrupts pending runs, and explicit restart creates a new execution ID without replaying prior calls. Active task edits and changes to the referenced connection URL/protocol/key are rejected by the host. Deleting an active task first stops it, removes its visible execution history, and retains the Git artifacts.
 
-`submit_plan` issues the initial plan, `finish_work` submits artifacts, and `submit_review` returns a structured `pass`/`fail` judgment with evidence, confidence, risk and next step. The tool call supplies the decision. The host runs enabled additional checks and records their outcomes. Command failures, omitted criterion citations and Worker-reported unresolved items inform the Reviewer. Reviewer uses read-only tools. To finish, submit `pass` with `nextStep.action: "finish"` and confidence of at least 0.8, and omit `nextPlan`. The host checks pending feedback and the reviewed artifact fingerprint before recording acceptance. A `continue` action requires a complete next plan. Each role has its own history. Users confirm commit and merge through host artifact operations.
+`submit_plan` issues the initial plan, `finish_work` submits artifacts, and `submit_review` returns a structured `pass`/`fail` judgment with evidence, confidence, risk and next step. The tool call supplies the decision. The host runs enabled additional checks and records their outcomes. Command failures, omitted criterion citations and Worker-reported unresolved items inform the Reviewer. Reviewer uses read-only tools. To finish, submit `pass` with `nextStep.action: "finish"` and confidence of at least 0.8, and omit `nextPlan`. The host checks pending feedback and the reviewed artifact fingerprint before recording acceptance. A `continue` action requires a complete next plan for work Worker can execute. When only manual commit or merge remains, Reviewer finishes acceptance and records the handoff in `nextStep.instructions`. Each role has its own history.
 
 ## Task branch selection
 

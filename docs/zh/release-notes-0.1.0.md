@@ -11,4 +11,4 @@
 
 ## 本地安装包
 
-安装包为 `release/dual-mind-0.1.0.vsix`，校验文件为 `release/dual-mind-0.1.0.vsix.sha256`。[安装说明](./usage.md#安装本地-010-包)
+安装包为 `release/dual-mind-0.1.0.vsix`，校验文件为 `release/dual-mind-0.1.0.vsix.sha256`。[交付记录](./releasing.md#010-本地交付)

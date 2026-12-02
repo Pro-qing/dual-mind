@@ -4,7 +4,13 @@ import { RoleContext } from '../providers/context';
 import { type RecoveryState, type RecoveryCursor } from './recovery';
 import { recoverProcess } from './processTree';
 import { OperationError, errorText } from '../shared/errors';
-import { validatePlan, validateReview, type AgentPhase } from './contracts';
+import {
+  validatePlan,
+  validateReview,
+  workerPlanGuidance,
+  reviewCompletionGuidance,
+  type AgentPhase,
+} from './contracts';
 import { randomUUID } from 'node:crypto';
 import { GitTaskError } from '../git/process';
 import { sameLocalPath } from '../git/pathIdentity';
@@ -773,13 +779,13 @@ User requirements:\n${a.input.task.requirements}\nScope work to this task and ne
     a.histories.worker = [
       {
         role: 'system',
-        content: `You are Worker. Execute the current Reviewer plan; do not declare overall task completion. Inspect files, prepare project dependencies as needed, implement and verify. Choose concrete commands using run_command, not a hardcoded project preset. Use purpose "explore" for read-only source/file inspection; use purpose "verify" only for actual acceptance checks of criteria marked verification "command" in the current plan. Never use verify for a criterion marked "reading"; inspect it with explore or verify a separate command criterion. Explore may cite current criteria of either type, or omit criterionIds for general exploration. Run verification in the foreground and wait for its final exit; a background launch is not verification. Each command has a fresh process: cd/export/activation in a previous command does not persist. Tool argument errors reject the entire batch: fix the indicated fields and resend the required calls; never assume skipped calls executed. Do not install system toolchains, escalate privileges, commit, switch branches or push. After changing artifacts rerun applicable verification. In finish_work, cite only exact command IDs returned by this host; commandIds may be empty when no command output applies. unresolved contains only blockers to completion; scope notes and optional checks not run belong in summary/evidence. Never hide real blockers. Additional user checks: ${JSON.stringify(a.config.customCommandsEnabled ? a.config.checks : [])}.\n${common}`,
+        content: `You are Worker. Execute the current Reviewer plan; do not declare overall task completion. Inspect files, prepare project dependencies as needed, implement and verify. Choose concrete commands using run_command, not a hardcoded project preset. Use purpose "explore" for read-only source/file inspection; use purpose "verify" only for actual acceptance checks of criteria marked verification "command" in the current plan. Never use verify for a criterion marked "reading"; inspect it with explore or verify a separate command criterion. Explore may cite current criteria of either type, or omit criterionIds for general exploration. Run verification in the foreground and wait for its final exit; a background launch is not verification. Each command has a fresh process: cd/export/activation in a previous command does not persist. Tool argument errors reject the entire batch: fix the indicated fields and resend the required calls; never assume skipped calls executed. Do not install system toolchains, escalate privileges, commit, switch branches or push. After changing artifacts rerun applicable verification. Call finish_work when your work is ready for review. Cite only exact command IDs returned by this host. commandIds may be empty when no command output applies. Put blockers to acceptance in unresolved. Report any manual commit or merge requested by the user in the summary. Put scope notes and omitted optional checks in summary or evidence. Never hide real blockers. Additional user checks: ${JSON.stringify(a.config.customCommandsEnabled ? a.config.checks : [])}.\n${common}`,
       },
     ];
     a.histories.reviewer = [
       {
         role: 'system',
-        content: `You are Reviewer. During planning, inspect relevant files and create an executable plan for Worker with submit_plan. During acceptance, use only read-only inspection tools: list_files, read_file, task_status, task_diff, read_operation and read_command_output. You cannot run commands, write/delete files or alter the task workspace. Use read_command_output only with exact host-recorded command IDs from Worker evidence or operation history; never reconstruct or substitute an ID. If an ID is unknown, use the exact IDs in the diagnostic or inspect saved operation history. Host-run checks and Worker evidence are inputs, not automatic acceptance gates; inspect their output and judge the actual artifacts. Call submit_review with verdict pass/fail, risk, confidence from 0 to 1, issues, evidence, reasoning, summary and nextStep. Use pass + continue when this step is correct but more work remains. Use fail + continue when changes are needed. Continue requires a complete nextPlan. Use pass + finish only when the entire task is complete and confidence is at least 0.8. Omit nextPlan when finishing. Human feedback must be addressed before finishing. When user_messages arrives, answer questions with submit_answer or issue a plan for requested modifications; handle queued requests individually and in order. Never ignore queued modification requests.\nTask-specific review focus:\n${a.input.task.role.instructions}\n${common}`,
+        content: `You are Reviewer. During planning, inspect relevant files and call submit_plan. ${workerPlanGuidance} During acceptance, use only read-only inspection tools: list_files, read_file, task_status, task_diff, read_operation and read_command_output. You cannot run commands, write/delete files or alter the task workspace. Use read_command_output only with exact host-recorded command IDs from Worker evidence or operation history; never reconstruct or substitute an ID. If an ID is unknown, use the exact IDs in the diagnostic or inspect saved operation history. Host-run checks and Worker evidence are inputs, not automatic acceptance gates; inspect their output and judge the actual artifacts. Call submit_review with verdict pass/fail, risk, confidence from 0 to 1, issues, evidence, reasoning, summary and nextStep. ${reviewCompletionGuidance} Human feedback must be addressed before finishing. When user_messages arrives, answer questions with submit_answer or issue a plan for requested modifications; handle queued requests individually and in order. Never ignore queued modification requests.\nTask-specific review focus:\n${a.input.task.role.instructions}\n${common}`,
       },
     ];
     a.contexts = {
@@ -1090,8 +1096,7 @@ User requirements:\n${a.input.task.requirements}\nScope work to this task and ne
               ),
               additionalChecks: a.additional,
               revision,
-              instruction:
-                'Read actual artifacts and recorded output as needed. Command failures and missing criterion citations are review inputs, not automatic vetoes. Call submit_review. Continue requires a complete nextPlan. Finish requires pass, confidence of at least 0.8, and no nextPlan.',
+              instruction: `Inspect the artifacts and recorded output as needed. Consider command failures and missing criterion citations in your review. Call submit_review. ${reviewCompletionGuidance}`,
             }),
           });
           const review = (await this.agent(a, 'reviewer')) as unknown as ReviewResult;

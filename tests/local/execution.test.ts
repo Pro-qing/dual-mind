@@ -38,6 +38,7 @@ function nodeCommand(script: string) {
 }
 type ReviewReply =
   | 'tool-only'
+  | 'handoff'
   | 'text-marker'
   | 'read'
   | 'bad-arguments'
@@ -60,6 +61,8 @@ async function setup(
     flip?: boolean;
     reviewProtocol?: Protocol;
     reviewReplies?: readonly ReviewReply[];
+    workerCompletionReplies?: readonly ('text' | 'read')[];
+    requirements?: string;
     approve?: boolean;
     slow?: boolean;
     slowWorker?: boolean;
@@ -119,6 +122,7 @@ async function setup(
   let workerCalls = 0,
     reviewerCalls = 0;
   let reviewTurns = 0;
+  let workerCompletionDetours = 0;
   let invalidCommandReferenceInjected = false;
   const captured: { agent: string; body: Record<string, unknown> }[] = [];
   let release: (() => void) | undefined;
@@ -284,6 +288,7 @@ async function setup(
       );
       const approve =
         reviewReply === 'tool-only' ||
+        reviewReply === 'handoff' ||
         reviewReply === 'low-confidence' ||
         (!rejected &&
           (options.approve ||
@@ -295,6 +300,7 @@ async function setup(
       const preparing = options.autonomous && options.flip && count === 1;
       const workerStep =
         count -
+        workerCompletionDetours -
         (options.longExchange?.agent === 'worker' ? options.longExchange.turns : 0) -
         (options.autonomous && options.flip ? 1 : 0) -
         (options.badArguments && options.badArguments !== 'always' && count > 1 ? 1 : 0);
@@ -439,9 +445,12 @@ async function setup(
                               approve && reviewReply !== 'continue-without-plan'
                                 ? 'finish'
                                 : 'continue',
-                            instructions: approve
-                              ? 'No further changes are required.'
-                              : 'Address the review findings.',
+                            instructions:
+                              reviewReply === 'handoff'
+                                ? 'Confirm the commit and merge into master in Task artifacts.'
+                                : approve
+                                  ? 'No further changes are required.'
+                                  : 'Address the review findings.',
                           },
                           ...(approve || reviewReply === 'continue-without-plan'
                             ? {}
@@ -560,6 +569,17 @@ async function setup(
         batch = [{ id, name: 'read_file', arguments: '{"path":"file.txt"}' }];
       } else if (reviewReply === 'bad-arguments') {
         batch = [{ id, name: 'submit_review', arguments: '{"verdict":"pass"}' }];
+      }
+      const workerCompletionReply =
+        batch.length === 1 && batch[0].name === 'finish_work'
+          ? options.workerCompletionReplies?.[workerCompletionDetours]
+          : undefined;
+      if (workerCompletionReply) {
+        workerCompletionDetours++;
+        batch =
+          workerCompletionReply === 'text'
+            ? []
+            : [{ id, name: 'read_file', arguments: '{"path":"file.txt"}' }];
       }
       const publicText =
         reviewReply === 'tool-only'
@@ -701,7 +721,7 @@ async function setup(
     kind: 'task.save',
     input: taskInput({
       git: options.git,
-      requirements: 'Change file.txt to fixed.',
+      requirements: options.requirements ?? 'Change file.txt to fixed.',
       editorContext: options.editorContext,
       worker: { connectionId: worker, model: 'worker-model' },
       reviewer: { connectionId: reviewer, model: 'reviewer-model' },
@@ -1900,6 +1920,162 @@ function hasReviewTool(body: Record<string, unknown>) {
     (tool) => (tool.name || tool.function?.name) === 'submit_review',
   );
 }
+
+test('acceptance hands off a requested master merge for user confirmation', async (t) => {
+  const h = await setup(t, {
+    fixedInitially: true,
+    reviewReplies: ['handoff'],
+    requirements: 'Change file.txt to fixed, then merge into master.',
+  });
+  await h.git.checked(['branch', '-m', 'master'], h.repo);
+  const targetHead = (await h.git.checked(['rev-parse', 'HEAD'], h.repo)).trim();
+  await h.service.request({ kind: 'start', taskId: h.task.id });
+  const run = h.records.runs[0];
+  await waitUntil(() => terminalStatuses.includes(run.status));
+  assert.equal(run.status, 'completed', run.error);
+  assert.equal(run.round, 1);
+  assert.equal(run.review?.nextStep?.action, 'finish');
+  assert.match(run.review?.nextStep?.instructions ?? '', /merge into master/);
+  assert.equal(run.review?.nextPlan, undefined);
+  const requests = h.captured.length;
+  assert.equal(h.captured.filter((request) => request.agent === 'worker').length, 2);
+  const planning = h.captured.find((request) => request.agent === 'reviewer')!;
+  assert.match(JSON.stringify(planning.body), /Plan work that Worker can execute/);
+  const review = h.captured.find((request) => hasReviewTool(request.body))!;
+  assert.match(JSON.stringify(review.body.tools), /manual commit or merge/);
+  assert.match(JSON.stringify(review.body), /nextStep\.instructions/);
+
+  const preview = await h.workspaces.artifacts.inspect(h.task.id);
+  assert.equal(preview.acceptedRunId, run.id);
+  assert.equal(preview.accepted, true);
+  assert.match(preview.changes, /file\.txt/);
+  assert.equal(await readFile(join(h.repo, 'file.txt'), 'utf8'), 'baseline');
+  const { artifact: committed } = await h.service.request({
+    kind: 'git.commit',
+    taskId: h.task.id,
+    operationId: randomUUID(),
+    token: preview.token,
+    message: 'Save accepted changes',
+  });
+  assert.equal(committed?.accepted, true);
+  assert.equal(await readFile(join(h.repo, 'file.txt'), 'utf8'), 'baseline');
+  const { artifact: merged } = await h.service.request({
+    kind: 'git.merge',
+    taskId: h.task.id,
+    operationId: randomUUID(),
+    token: committed!.token,
+    targetBranch: 'master',
+    expectedTargetHead: targetHead,
+  });
+  assert.equal(merged?.merge?.state, 'integrated');
+  assert.equal(await readFile(join(h.repo, 'file.txt'), 'utf8'), 'fixed');
+
+  await writeFile(join(run.directory!, 'file.txt'), 'changed after review');
+  const changed = await h.workspaces.artifacts.inspect(h.task.id);
+  assert.equal(changed.accepted, false);
+  const { artifact: unreviewed } = await h.service.request({
+    kind: 'git.commit',
+    taskId: h.task.id,
+    operationId: randomUUID(),
+    token: changed.token,
+    message: 'Save unreviewed changes',
+  });
+  assert.equal(unreviewed?.accepted, false);
+  await assert.rejects(
+    h.service.request({
+      kind: 'git.merge',
+      taskId: h.task.id,
+      operationId: randomUUID(),
+      token: unreviewed!.token,
+      targetBranch: 'master',
+    }),
+    { code: 'artifactNotAccepted' },
+  );
+  assert.equal(h.captured.length, requests);
+  assert.equal(await readFile(join(h.repo, 'file.txt'), 'utf8'), 'fixed');
+});
+
+test('Worker can submit the same work after one missing finish_work call', async (t) => {
+  const h = await setup(t, {
+    autonomous: true,
+    fixedInitially: true,
+    reviewReplies: ['tool-only'],
+    workerCompletionReplies: ['text'],
+  });
+  await h.service.request({ kind: 'start', taskId: h.task.id });
+  const run = h.records.runs[0];
+  await waitUntil(() => terminalStatuses.includes(run.status));
+  assert.equal(run.status, 'completed', run.error);
+  const worker = h.captured.filter((request) => request.agent === 'worker');
+  assert.equal(worker.length, 4);
+  assert.match(JSON.stringify(worker.at(-1)?.body), /Your response did not call finish_work/);
+  const history = await h.records.history(run.id);
+  assert.equal(history.filter((event) => event.fault?.code === 'completionMissing').length, 1);
+  assert.equal(history.filter((event) => event.tool?.tool === 'write_file').length, 1);
+  assert.equal(h.commands(), 1);
+  assert.equal(run.submission?.evidence[0].commandIds.length, 1);
+  assert.equal((await h.workspaces.artifacts.inspect(h.task.id)).accepted, true);
+});
+
+test('Worker finish_work correction survives reload and pauses after a second omission', async (t) => {
+  const failure = { agent: 'worker' as const, at: 4, enabled: true };
+  const h = await setup(t, {
+    autonomous: true,
+    fixedInitially: true,
+    failure,
+    reviewReplies: ['tool-only'],
+    workerCompletionReplies: ['text', 'read', 'text', 'text'],
+  });
+  await h.service.request({ kind: 'start', taskId: h.task.id });
+  const run = h.records.runs[0];
+  await waitUntil(() => run.status === 'failed');
+  const key = '1:1:worker:';
+  const saved = await h.records.recovery(run.id).load();
+  assert.equal(saved?.state.budgets[key].workerCompletionMisses, 1);
+  await h.service.shutdown();
+
+  const records = new RunRecords(h.f.workspace, () => h.storage);
+  const service = new ExecutionService(
+    h.f.store,
+    h.workspaces,
+    records,
+    h.runner,
+    undefined,
+    undefined,
+    h.python,
+  );
+  t.after(() => service.shutdown());
+  await service.ready;
+  failure.enabled = false;
+  await service.request({ kind: 'resume', runId: run.id });
+  const resumed = records.runs[0];
+  await waitUntil(() => resumed.status === 'paused');
+  assert.equal(resumed.fault?.code, 'workerCompletionExhausted');
+  assert.equal(resumed.toolPause?.tool, 'finish_work');
+  assert.equal(resumed.toolPause?.count, 2);
+  assert.equal(resumed.recovery?.available, true);
+  assert.equal(resumed.recovery?.phase, 'worker');
+  assert.equal(
+    (await records.recovery(run.id).load())?.state.budgets[key].workerCompletionMisses,
+    2,
+  );
+  assert.equal((await h.workspaces.artifacts.inspect(h.task.id)).accepted, false);
+
+  await service.request({ kind: 'resume', runId: run.id });
+  await waitUntil(() => terminalStatuses.includes(resumed.status));
+  assert.equal(resumed.status, 'completed', resumed.error);
+  assert.equal(resumed.round, 1);
+  assert.equal(resumed.submission?.evidence[0].commandIds.length, 1);
+  const history = await records.history(run.id);
+  assert.equal(history.filter((event) => event.fault?.code === 'completionMissing').length, 3);
+  assert.equal(history.filter((event) => event.tool?.tool === 'write_file').length, 1);
+  assert.equal(history.filter((event) => event.tool?.tool === 'read_file').length, 1);
+  assert.equal(h.commands(), 1);
+  assert.equal(
+    (await records.recovery(run.id).load())?.state.budgets[key].workerCompletionMisses,
+    0,
+  );
+});
 
 for (const legacy of [false, true]) {
   test(`review failure cap survives read-only calls and explicit resume (legacy=${legacy})`, async (t) => {

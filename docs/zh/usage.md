@@ -6,7 +6,7 @@
 
 **当前功能：**[工作树、上下文摘要与成果收尾](./task-lifecycle.md)及[工具错误处理](./tool-errors.md)的宿主与前端自 0.0.6 起提供。[场景 30–34](./task-lifecycle-proposal.md)与[场景 35–37](./tool-errors-proposal.md)保留原审核和实现记录。
 
-**当前源码版本 0.1.0 · 2026-12-02 在本地准备。** [版本说明](./release-notes-0.1.0.md)
+**当前源码版本 0.1.5 · 2026-12-02 在本地准备。** [版本说明](./release-notes-0.1.5.md)
 
 ## 主页、任务详情与错误信息
 
@@ -34,16 +34,16 @@ code --install-extension Pro-qing.dual-mind
 
 Preview 标记表示扩展仍处于早期开发阶段。当前使用 Marketplace 普通发布通道，无需选择预发布通道。该扩展 ID 后续公开更新会递增扩展版本，用户可通过 VS Code 正常更新扩展；GitHub 同步保留对应版本的 VSIX 和校验文件。
 
-## 安装本地 0.1.0 包
+## 安装本地 0.1.5 包
 
 在项目根目录校验本地安装包，校验通过后安装。
 
 ```bash
-(cd release && sha256sum --check dual-mind-0.1.0.vsix.sha256) &&
-  code --install-extension ./release/dual-mind-0.1.0.vsix
+(cd release && sha256sum --check dual-mind-0.1.5.vsix.sha256) &&
+  code --install-extension ./release/dual-mind-0.1.5.vsix
 ```
 
-也可在校验成功后使用 **Extensions: Install from VSIX...** 选择安装包。扩展 ID 为 `Pro-qing.dual-mind`。[版本说明](./release-notes-0.1.0.md)
+也可在校验成功后使用 **Extensions: Install from VSIX...** 选择安装包。扩展 ID 为 `Pro-qing.dual-mind`。[版本说明](./release-notes-0.1.5.md)
 
 ## 下载、校验和安装 VSIX
 
@@ -154,7 +154,9 @@ Worker 与 Reviewer 的默认绑定相互独立，新任务继承默认值；已
 2. 打开可信任的单根 Git 仓库，确保有已提交的命名分支；直接模式要求目录干净，隔离模式允许原目录有未提交修改且不会复制这些修改。选择专用 worktree、当前分支或指定本地分支。
 3. 写清需求并点击“开始”。**Reviewer 先阅读相关项目内容，拆解需求，下发执行方案和验收条件。** 初始规划不计入执行轮数。
 4. **Worker 按方案执行**，按需准备项目依赖、修改文件并选择具体命令进行验证。无需在设置中手填准备或检查命令；Worker 不自动安装系统工具链。
-5. Worker 提交成果、真实执行证据及未解决问题，**Reviewer 查看实际文件、差异和已记录检查结果，并按 Pair 式契约给出通过／未通过判断**。检查失败或未逐项引用验收项供 Reviewer 判断。Reviewer 使用只读检查工具。结束任务需要在 `submit_review` 中提交 `pass + finish`、置信度 ≥ 0.8，并省略后续方案。宿主确认反馈已处理且成果仍是审查时的版本。继续时须下发下一轮执行方案，Worker 自动执行，直到完成、达到轮次上限或用户停止。
+5. Worker 提交成果、真实执行证据及未解决问题，**Reviewer 查看实际文件、差异和已记录检查结果，并按 Pair 式契约给出通过／未通过判断**。检查失败或未逐项引用验收项供 Reviewer 判断。Reviewer 使用只读检查工具。结束任务需要在 `submit_review` 中提交 `pass + finish`、置信度 ≥ 0.8，并省略后续方案。宿主确认反馈已处理且成果仍是审查时的版本。Reviewer 通过 `continue` 向 Worker 下发下一轮可执行方案。
+
+成果通过审查且只剩人工提交或合入时，Reviewer 结束验收，并在审查卡片中写明交接步骤。使用独立工作树时，在**任务成果**面板确认提交和选择目标分支。合入要求已提交内容与验收记录一致。
 
 详情展示当前方案版本、步骤、验收项、成果提交及结论，历史保留各轮方案和真实命令记录。命令结果包含退出状态、输出和证据 ID；Reviewer 可结合当前成果判断失败或未引用的证据，宿主仍独立阻止审查期间成果变更，但不将命令状态转换成自动验收门槛。纯文档等任务可采用阅读审查，明确记录无需命令的原因与检查依据。验收通过不自动提交、合并或推送。
 

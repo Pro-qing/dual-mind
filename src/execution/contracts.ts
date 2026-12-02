@@ -40,6 +40,12 @@ const plan = object({
 });
 const evidence = { criterionId: id, commandIds: array(id, 40), evidence: nonempty };
 export type AgentPhase = Agent | 'planning' | 'answering';
+
+export const workerPlanGuidance =
+  'Plan work that Worker can execute. Leave commit and merge to the user. For managed worktrees, the user confirms those actions in the task artifacts panel after acceptance.';
+export const reviewCompletionGuidance =
+  'Use pass + finish when the artifacts satisfy acceptance and confidence is at least 0.8. Omit nextPlan when finishing. If manual commit or merge is the only remaining step, finish acceptance and describe the user action in nextStep.instructions. Use pass + continue for a correct step with more work and fail + continue when changes are needed. Continue requires a complete nextPlan for work Worker can execute.';
+
 export function agentTools(phase: AgentPhase): ToolDefinition[] {
   const read: ToolDefinition[] = [
     {
@@ -108,8 +114,7 @@ export function agentTools(phase: AgentPhase): ToolDefinition[] {
       },
       {
         name: 'submit_plan',
-        description:
-          'For a requested modification, issue an executable plan for Worker. Inspect the current files and differences first.',
+        description: `For a requested modification, inspect the current files and differences first. ${workerPlanGuidance}`,
         parameters: plan,
       },
     ];
@@ -119,8 +124,7 @@ export function agentTools(phase: AgentPhase): ToolDefinition[] {
       ...read,
       {
         name: 'submit_plan',
-        description:
-          'Issue the initial executable plan based on user requirements and relevant project context. Reading criteria require a reason for no command.',
+        description: `Issue the initial plan based on user requirements and relevant project context. ${workerPlanGuidance} Explain why each reading criterion can be verified by inspection.`,
         parameters: plan,
       },
     ];
@@ -130,8 +134,7 @@ export function agentTools(phase: AgentPhase): ToolDefinition[] {
       ...read,
       {
         name: 'submit_review',
-        description:
-          'Review the actual artifacts and evidence. Use pass + finish only when the whole task is complete and confidence is at least 0.8. Omit nextPlan when finishing. Use pass + continue for a correct step with more work. Use fail + continue when changes are needed. Continue requires a complete nextPlan.',
+        description: `Review the actual artifacts and evidence. ${reviewCompletionGuidance}`,
         parameters: object(
           {
             verdict: { type: 'string', enum: ['pass', 'fail'] },
@@ -203,7 +206,7 @@ export function agentTools(phase: AgentPhase): ToolDefinition[] {
     {
       name: 'finish_work',
       description:
-        'Submit artifacts for Reviewer acceptance, not task completion. Cover all current criteria and cite only exact host-recorded command IDs; commandIds may be empty when no command output applies. unresolved must contain only blockers to completion; put scope notes and omitted optional checks in summary/evidence. Never omit real blockers.',
+        'Submit artifacts and evidence for Reviewer acceptance. Cover the current criteria and cite only exact host-recorded command IDs. commandIds may be empty when no command output applies. Put blockers to acceptance in unresolved. Put manual commit and merge steps, scope notes, and omitted optional checks in the summary.',
       parameters: object({
         summary: nonempty,
         completedSteps: array(nonempty),

@@ -2,6 +2,11 @@
 
 [简体中文](./CHANGELOG.zh.md) · [Project home](./README.md)
 
+## 0.1.5 — Review handoff and Worker recovery (locally prepared, 2026-12-02)
+
+- Finish acceptance when the reviewed artifacts are ready for the user to commit or merge. Show the handoff in the review card.
+- Give Worker one automatic correction when it replies without `finish_work`. After a second omission, pause at the saved Worker stage so existing work and evidence can be reused. [Version notes](./docs/en/release-notes-0.1.5.md)
+
 ## 0.1.0 — Command evidence validation (locally prepared, 2026-12-02)
 
 - Validate command evidence IDs against the current run and report the recorded IDs when a reference is unknown.

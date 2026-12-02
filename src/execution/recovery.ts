@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { TaskDraft } from '../shared/model';
 import type { Agent, ExecutionConfig, RunSummary, TaskMessage } from '../shared/execution';
 import { OperationError } from '../shared/errors';
-import { reviewCorrectionLimit } from '../shared/toolOutcome';
+import { reviewCorrectionLimit, workerCompletionMissLimit } from '../shared/toolOutcome';
 import type { AgentPhase } from './contracts';
 import type { ProcessIdentity } from './processTree';
 
@@ -209,6 +209,10 @@ export class RecoveryStore {
                 (!Number.isSafeInteger(budget.reviewCorrections) ||
                   budget.reviewCorrections < 0 ||
                   budget.reviewCorrections > reviewCorrectionLimit)) ||
+              (budget.workerCompletionMisses !== undefined &&
+                (!Number.isSafeInteger(budget.workerCompletionMisses) ||
+                  budget.workerCompletionMisses < 0 ||
+                  budget.workerCompletionMisses > workerCompletionMissLimit)) ||
               (budget.calls !== undefined &&
                 (!Number.isSafeInteger(budget.calls) || budget.calls < 0)),
           ) ||
