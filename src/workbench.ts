@@ -91,6 +91,27 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
         ),
       storageRoot: () =>
         context.storageUri?.scheme === 'file' ? context.storageUri.fsPath : undefined,
+      confirm: async (confirmation) => {
+        const chinese = resolveLocale(getLanguage(), vscode.env.language) === 'zh-CN';
+        const fetch = confirmation.kind === 'fetchSubmodule';
+        const title = fetch
+          ? chinese
+            ? '从登记的来源获取子模块提交？'
+            : 'Fetch the submodule commit from its registered source?'
+          : chinese
+            ? '切换以下本地仓库？'
+            : 'Switch these local repositories?';
+        const detail = fetch
+          ? `${confirmation.path} @ ${confirmation.commit}\n${confirmation.source.replace(/(\w+:\/\/)[^/@]*@/, '$1')}`
+          : confirmation.repositories
+              .map(({ path, branch, commit }) => `${path || '.'}  ${branch ?? ''}  ${commit}`)
+              .join('\n');
+        const confirm = chinese ? '确认' : 'Confirm';
+        return (
+          (await vscode.window.showWarningMessage(title, { modal: true, detail }, confirm)) ===
+          confirm
+        );
+      },
       taskExists: async (id) => (await this.store.snapshot()).tasks.some((task) => task.id === id),
     });
     this.editorContext = new EditorContextCapture(this.taskWorkspaces, this.store);
@@ -444,6 +465,7 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
           const directory = await this.taskWorkspaces.artifacts.mergeDirectory(
             action.taskId,
             action.operationId,
+            action.repositoryPath,
           );
           await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(directory), {
             forceNewWindow: true,

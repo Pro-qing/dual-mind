@@ -53,6 +53,7 @@ export type GitStrategy =
   | { mode: 'current' }
   | { mode: 'branch'; branch: string };
 export interface RepositoryInfo {
+  headCommit?: string;
   dirty?: boolean;
   branchHeads?: Record<string, string>;
   currentBranch: string;

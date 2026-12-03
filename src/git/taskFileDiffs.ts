@@ -136,16 +136,21 @@ async function workingFile(directory: string, name: string): Promise<WorkFile | 
   }
 }
 
-async function baseFiles(git: GitProcess, directory: string, commit: string) {
+async function baseFiles(git: GitProcess, directory: string, commit: string, names: Set<string>) {
   const files = new Map<string, TreeFile>();
-  for (const entry of await paths(git, ['ls-tree', '-r', '-l', '-z', commit], directory)) {
+  await git.checkedRecords(['ls-tree', '-r', '-l', '-z', commit], directory, (record) => {
+    const entry = textPaths(record);
     const tab = entry.indexOf('\t');
+    const name = entry.slice(tab + 1);
+    if (!names.has(name)) {
+      return;
+    }
     const [mode, , hash, size] = entry.slice(0, tab).trim().split(/ +/);
     if (tab < 0 || !validCommit(hash)) {
       throw new OperationError('editorDiffUnavailable');
     }
-    files.set(entry.slice(tab + 1), { mode, hash, bytes: Number(size) });
-  }
+    files.set(name, { mode, hash, bytes: Number(size) });
+  });
   return files;
 }
 
@@ -205,7 +210,9 @@ export async function collectTaskFileDiffs(
   selected?: string,
 ): Promise<{ changes: TaskFileChanges; diff?: TaskFileDiff }> {
   const { names, renames } = await changedPaths(git, directory, baseline);
-  const base = names.size ? await baseFiles(git, directory, baseline) : new Map<string, TreeFile>();
+  const base = names.size
+    ? await baseFiles(git, directory, baseline, names)
+    : new Map<string, TreeFile>();
   for (const [target, previous] of renames) {
     if (
       base.has(target) ||

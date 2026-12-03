@@ -2,7 +2,34 @@ import type { ExecutionEnvironmentSummary } from './environment';
 import type { EditorContext, TaskFileChanges } from './editor';
 import type { AppError } from './errors';
 import type { GitStrategy, RepositoryInfo } from './model';
+export interface GitDirectoryIdentity {
+  directory: string;
+  gitDir: string;
+  commonDir: string;
+}
+export interface TaskRepository {
+  path: string;
+  parent?: string;
+  name?: string;
+  url?: string;
+  baseCommit: string;
+  source?: GitDirectoryIdentity;
+  checkout?: GitDirectoryIdentity;
+  branch?: string;
+  sourceBranch?: string;
+  previousHead?: string;
+  previousBranch?: string;
+  remoteApproved?: boolean;
+  fetchSource?: string;
+  localGitDir?: string;
+}
+export interface TaskRepositoryGraph {
+  mode: 'isolated' | 'direct';
+  repositories: TaskRepository[];
+}
 export interface TaskGitWorkspace {
+  graph?: TaskRepositoryGraph;
+  repositoryHeads?: Record<string, string>;
   lifecycle?: 'cleaned';
   snapshotId?: string;
   branchNaming?: { version: 2; slug: string; suffixLength: 8 | 12 | 32 };
@@ -294,6 +321,7 @@ export interface ExecutionReply {
   editorContext?: EditorContext;
   taskFileChanges?: TaskFileChanges;
   artifact?: import('./artifacts').TaskArtifactStatus;
+  artifactFiles?: import('./artifacts').RepositoryChangePage;
   savedArtifacts?: import('./artifacts').SavedArtifact[];
   createdTaskId?: string;
   conversation?: ConversationPage;

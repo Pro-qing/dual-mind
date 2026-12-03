@@ -6,7 +6,7 @@
 
 **Current capabilities:** [worktrees, context summaries and artifact operations](./task-lifecycle.md), together with [tool-error handling](./tool-errors.md), were introduced in 0.0.6 with host and frontend support. [Scenes 30–34](./task-lifecycle-proposal.md) and [scenes 35–37](./tool-errors-proposal.md) retain their original approval and implementation records.
 
-**Source version 0.1.7 · Prepared locally on December 2, 2026.** [Version notes](./release-notes-0.1.7.md)
+**Source version 0.1.8 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.1.8.md)
 
 | Version           | Status                                          | Delivered scope                                                                                               |
 | ----------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -22,7 +22,8 @@
 | 0.0.10            | Previous local version                          | Structured Reviewer acceptance, one automatic correction and continuation from the saved review               |
 | 0.1.0             | Previous local version                          | Command evidence ID validation and verification command checks against acceptance criteria                    |
 | 0.1.5             | Previous local version                          | Manual commit and merge handoff after acceptance, plus recovery when Worker omits `finish_work`               |
-| 0.1.7             | Current local source version                    | Streaming Git checks for large repositories, cancellable task preparation and Git error diagnostics           |
+| 0.1.7             | Previous local version                          | Streaming Git checks for large repositories, cancellable task preparation and Git error diagnostics           |
+| 0.1.8             | Current local source version                    | Linked worktrees, recursive submodules, per-repository integration and incremental snapshots                  |
 
 0.0.6 includes Reviewer planning, autonomous Worker implementation and verification, independent Reviewer verification, acceptance and revised plans, pause/continue/stop, reload interruption, diff preview and local branch selection. Task chat supports read-only questions, queued messages during execution and continued changes. One task runs per workspace. Direct modes modify the opened project; start/restart requires a clean directory, while chat continuation retains the bound directory and uncommitted artifacts and obtains fresh evidence.
 

@@ -38,6 +38,8 @@ await writeFile(
     'security.workspace.trust.enabled': false,
     'workbench.colorTheme': 'Dark Modern',
     'window.commandCenter': false,
+    'window.dialogStyle': 'custom',
+    'update.mode': 'none',
     'workbench.secondarySideBar.defaultVisibility': 'hidden',
     'workbench.activityBar.location': 'default',
     'chat.disableAIFeatures': true,
@@ -126,9 +128,17 @@ const server = createServer((request, response) => {
         !answering &&
         (recoveryFault.agent === 'worker' ? worker && workerTurns >= 1 : !worker)
       ) {
+        const { status, waitForLayout } = recoveryFault;
         recoveryFault.remaining--;
-        response.writeHead(recoveryFault.status, { 'Retry-After': '8' });
-        response.end('Local recovery fixture failure');
+        const respond = () => {
+          response.writeHead(status, { 'Retry-After': '8' });
+          response.end('Local recovery fixture failure');
+        };
+        if (waitForLayout && recoveryFault.remaining === 0) {
+          void waitForLayout.then(respond);
+        } else {
+          respond();
+        }
         return;
       }
       const turn = worker ? ++workerTurns : ++reviewTurns;
@@ -835,7 +845,7 @@ async function validateInterface() {
   await f.getByRole('heading', { name: 'Persistent UI task', exact: true }).waitFor();
   assert.equal(await f.locator('.task-list').count(), 0);
   assert.equal(inferenceRequests.length, 0);
-  await page.locator('.tab.active .label-name').filter({ hasText: 'fixture.txt' }).click();
+  await projectEditor.locator('.view-line').filter({ hasText: 'Isolated UI fixture.' }).click();
   await command(page, 'File: Revert File');
   await projectEditor.locator('.view-line').filter({ hasText: 'Isolated UI fixture.' }).waitFor();
   await click(f, 'Back to home');
@@ -1397,6 +1407,14 @@ async function validateInterface() {
     );
     await click(f, 'Cancel');
     await click(f, 'Start');
+    if (mode === 'branch') {
+      const switchDialog = page
+        .getByRole('dialog')
+        .filter({ hasText: 'Switch these local repositories?' });
+      await switchDialog.getByText(/ui-target/).waitFor();
+      assert.equal((await fixtureGit('symbolic-ref', '--short', 'HEAD')).trim(), originalBranch);
+      await switchDialog.getByRole('button', { name: 'Confirm', exact: true }).click();
+    }
     await f
       .getByRole('status')
       .filter({ hasText: 'Completed — acceptance passed' })
@@ -1562,12 +1580,15 @@ async function validateInterface() {
       await size(1600, 1100);
     }
     const requestOffset = inferenceRequests.length;
-    // Two transient Responses failures after manually fixing the Reviewer account.
-    recoveryFault = agent === 'reviewer' ? { agent, remaining: 2, status: 503 } : undefined;
+    // Schedule the second retry once the localized layout is ready to inspect.
+    const narrowRetry = agent === 'reviewer' ? Promise.withResolvers() : undefined;
+    recoveryFault = narrowRetry
+      ? { agent, remaining: 2, status: 503, waitForLayout: narrowRetry.promise }
+      : undefined;
     const continueButton = f.getByRole('button', { name: 'Continue execution', exact: true });
     await continueButton.press('Enter');
     await continueButton.waitFor({ state: 'hidden' });
-    if (agent === 'reviewer') {
+    if (narrowRetry) {
       await f
         .locator('.chat-activity')
         .filter({ hasText: 'Waiting to retry' })
@@ -1575,6 +1596,8 @@ async function validateInterface() {
       await screenshot(page, f, 'en-recovery-retry-wait');
       await language(f, 'zh-CN');
       await size(820, 1040);
+      await f.waitForFunction(() => document.documentElement.lang === 'zh-CN');
+      narrowRetry.resolve();
       await f.locator('.chat-activity').filter({ hasText: '等待重试' }).waitFor();
       await screenshot(page, f, 'zh-recovery-retry-narrow');
       await size(1600, 1100);

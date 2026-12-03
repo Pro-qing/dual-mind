@@ -2,7 +2,15 @@
 
 [简体中文](../zh/releasing.md) · [Documentation](./README.md)
 
-**Source version 0.1.7 · Prepared locally on December 2, 2026.** [Version notes](./release-notes-0.1.7.md)
+**Source version 0.1.8 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.1.8.md)
+
+## Local 0.1.8 delivery
+
+The local package is `release/dual-mind-0.1.8.vsix`. Its checksum is stored in `release/dual-mind-0.1.8.vsix.sha256`. [Installation](./usage.md#install-the-local-018-package)
+
+```bash
+(cd release && sha256sum --check dual-mind-0.1.8.vsix.sha256)
+```
 
 ## Local 0.1.5 delivery
 

@@ -6,7 +6,7 @@
 
 **Current capabilities:** [worktrees, context summaries and artifact operations](./task-lifecycle.md), together with [tool-error handling](./tool-errors.md), were introduced in 0.0.6 with host and frontend support. [Scenes 30–34](./task-lifecycle-proposal.md) and [scenes 35–37](./tool-errors-proposal.md) retain their original approval and implementation records.
 
-**Source version 0.1.7 · Prepared locally on December 2, 2026.** [Version notes](./release-notes-0.1.7.md)
+**Source version 0.1.8 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.1.8.md)
 
 ## Home, task detail, and errors
 
@@ -33,6 +33,17 @@ code --install-extension Pro-qing.dual-mind
 If you installed the old development identity, follow the Preview 1 switching instructions below before opening the new workbench.
 
 The Preview label identifies this extension's early development stage. It uses the regular Marketplace channel; selecting a pre-release channel is not required. Future published updates under the same ID will use higher extension versions and can be installed through VS Code's normal extension update flow. GitHub releases retain the corresponding VSIX and checksum.
+
+## Install the local 0.1.8 package
+
+From the project root, verify the checksum and install the VSIX.
+
+```bash
+(cd release && sha256sum --check dual-mind-0.1.8.vsix.sha256) &&
+  code --install-extension ./release/dual-mind-0.1.8.vsix
+```
+
+You can also select the verified package with **Extensions: Install from VSIX...**. [Version notes](./release-notes-0.1.8.md)
 
 ## Install the local 0.1.5 package
 
@@ -172,11 +183,13 @@ Commands run directly as the current user in the task directory or an ordinary s
 
 ## Development branch selection (development builds)
 
-New tasks default to **Use a DualMind dedicated branch**. Choose **Use the current branch** to work directly in the opened project on the branch checked out at start/restart, or **Use a specified local branch** to select an existing local branch and switch to it before execution. Refreshing the branch list and saving a task never switch or create branches. No remote fetch or branch creation is performed in direct modes.
+Open the root of a local Git repository, a linked worktree, or an initialized submodule. New tasks default to **Use a DualMind dedicated branch**. Select a local base branch or leave the default to use the current HEAD, including a detached HEAD. Refreshing branches and saving a task only read repository metadata. The first execution prepares the checkout.
 
-Every start/restart in direct mode requires a clean directory, including staged, unstaged and non-ignored untracked files. Commit or otherwise handle previous results yourself before restarting. Branches occupied by another worktree, ignored-file collisions and target submodules block switching. Once preparation has registered a directory, the strategy is locked; create a new task to change it. Old tasks retain dedicated mode.
+Dedicated mode checks out the selected commit and each recursive gitlink at its recorded commit. It prefers the objects in initialized checkouts and local Git metadata. If an object is missing, DualMind shows the child path and full commit ID. It asks before fetching from the URL recorded at the base. A gitlink with no `.gitmodules` entry can use its local checkout or metadata.
 
-Direct execution changes your project files. Stop, completion and deletion do not undo changes or switch back. **Show current project files** focuses Explorer; preview uses the execution's fixed branch/HEAD and never switches branches. Each direct start/restart records a fresh baseline from the target HEAD. Chat continuation validates and reuses the existing binding and uncommitted artifacts without resetting the baseline. A branch/HEAD change invalidates further access to that run; use a new execution after handling changes. Dedicated runs keep their existing baseline and retained worktree. Reviewer is read-only and cannot run commands; Worker alone receives command and mutation tools. These changes are not in the published 0.0.1 artifact.
+**Use the current branch** develops in the opened checkout. Each participating repository must be initialized, clean, and at its recorded pin. **Use a specified local branch** previews the repositories and commits before switching. DualMind checks local objects, worktree occupancy and file collisions. Children move to their target pins, using detached HEAD when a different commit is required. Use dedicated mode for a target with a different submodule layout. Preparation locks the strategy for that task.
+
+Direct execution edits the opened project. Each start records a fresh baseline. Chat continuation verifies and reuses the prepared checkout. **Show current project files** opens Explorer. Use the [task results panel](./task-lifecycle.md#worktrees-and-task-completion) to review and integrate dedicated tasks.
 
 The manual worktree cleanup instructions in the [protocol guide](./protocol.md#internal-git-workspace-service) apply only to managed mode; never use them to remove the user’s directly opened project.
 

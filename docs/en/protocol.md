@@ -6,7 +6,7 @@
 
 **Current capabilities:** [worktrees, context summaries and artifact operations](./task-lifecycle.md), together with [tool-error handling](./tool-errors.md), were introduced in 0.0.6 with host and frontend support. [Scenes 30–34](./task-lifecycle-proposal.md) and [scenes 35–37](./tool-errors-proposal.md) retain their original approval and implementation records.
 
-**Source version 0.1.7 · Prepared locally on December 2, 2026.** [Version notes](./release-notes-0.1.7.md)
+**Source version 0.1.8 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.1.8.md)
 
 ## Page state and error compatibility
 
@@ -95,9 +95,9 @@ Mock-server tests capture Chat Completions, Responses and Anthropic requests, va
 
 The development branch adds host-only `prepare(taskId)` and `files(taskId, role)` operations; these remain host-only operations behind the execution service, with an optional task Git strategy. The host resolves the saved task, source repository and storage directory. It accepts a validated existing local branch name only in specified mode, never arbitrary paths or Git commands, and the returned file interface fixes the host-selected role for its lifetime. Both roles expose list/read/status/diff; fingerprint and validated directory-resolution helpers are internal and do not grant command execution. Worker additionally exposes writes. Review approval cannot mutate files or merge results.
 
-Preparation returns the registered baseline, branch, directory and phase. Errors distinguish unavailable/old Git, workspace trust or shape, missing task/repository/commit, detached HEAD, submodules, dirty source, conflicts, changed ownership, storage failure, invalid paths, output limits and timeout. Intent and partial resources survive failures; errors identify the affected location without returning raw Git stderr. File access is revoked after task deletion or workspace/binding changes.
+Preparation returns the registered baseline, branch, directory and phase, plus per-repository bindings for recursive tasks. Errors distinguish missing submodule objects, changed layouts, dirty checkouts and changed ownership alongside Git, storage and runtime failures. Intent and partial resources survive failures; errors identify the affected location without returning raw Git stderr. File access is revoked after task deletion or workspace/binding changes.
 
-Legacy task deletion retains the Git record, worktree and branch. New host operations support explicit preservation/cleanup and optional cleanup on deletion, with UI integrated; see [task lifecycle](./task-lifecycle.md). For dedicated worktrees only (never the directly opened project), to clean up manually, first inspect and preserve the task's work (including untracked/ignored files), then run `git -C <source-repository> worktree remove <task-directory>` without force. Delete the branch with `git -C <source-repository> branch -d <task-branch>` only when Git confirms it is safely merged. If either command refuses, retain the resources and resolve the remaining work yourself. Historical registry records remain as recovery information; the service never adopts unknown branches/directories or recreates a missing ready directory automatically.
+Legacy task deletion retains the Git record, worktree and branch. New host operations support explicit preservation/cleanup and optional cleanup on deletion, with UI integrated; see [task lifecycle](./task-lifecycle.md). Use the results panel to clean up recursive tasks. For a native dedicated worktree, to clean up manually, first inspect and preserve the task's work (including untracked/ignored files), then run `git -C <source-repository> worktree remove <task-directory>` without force. Delete the branch with `git -C <source-repository> branch -d <task-branch>` only when Git confirms it is safely merged. If either command refuses, retain the resources and resolve the remaining work yourself. Historical registry records remain as recovery information; the service never adopts unknown branches/directories or recreates a missing ready directory automatically.
 
 ## Execution messages and persistence
 

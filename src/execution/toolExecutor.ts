@@ -340,10 +340,14 @@ export async function tool(
   }
   switch (name) {
     case 'list_files': {
-      const files = await reader.listFiles();
       const offset = (args.offset as number) || 0;
+      const limit = (args.limit as number) || 100;
+      if (reader.filePage) {
+        return reader.filePage(offset, limit);
+      }
+      const files = await reader.listFiles();
       return {
-        files: files.slice(offset, offset + ((args.limit as number) || 100)),
+        files: files.slice(offset, offset + limit),
         total: files.length,
       };
     }

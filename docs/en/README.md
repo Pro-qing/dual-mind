@@ -8,7 +8,7 @@
 
 [Compact task-list designs](./task-home-compact-proposal.md): scenes 28–29 are approved and implemented and document the home-layout and interaction changes now archived on local `master`.
 
-**Source version 0.1.7 · Prepared locally on December 2, 2026.** [Version notes](./release-notes-0.1.7.md)
+**Source version 0.1.8 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.1.8.md)
 
 | Guide                                                   | Contents                                                                                |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------- |
@@ -40,6 +40,7 @@ The [development log](./development-log.md) records code/documentation review, d
 
 ## Local source versions
 
+- Linked worktrees, recursive submodule tasks, and per-repository review, integration and snapshots. [0.1.8](./release-notes-0.1.8.md)
 - Task creation and execution preparation support large Git indexes, trees and status output. [0.1.7](./release-notes-0.1.7.md)
 - Review handoff and recovery when Worker omits `finish_work`. [0.1.5](./release-notes-0.1.5.md)
 - Command evidence reference validation. [0.1.0](./release-notes-0.1.0.md)

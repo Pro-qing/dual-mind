@@ -6,7 +6,7 @@ import { OperationError } from '../shared/errors';
 import type { ArtifactFile } from '../shared/artifacts';
 import type { GitProcess } from './process';
 
-const generated = new Set([
+export const generatedDirectories = new Set([
   'node_modules',
   '.venv',
   'venv',
@@ -42,7 +42,12 @@ export function artifactPath(root: string, relative: string): string {
   }
   return path.join(root, ...relative.split('/'));
 }
-async function file(directory: string, name: string, algorithm: string): Promise<ArtifactFile> {
+export async function readArtifactFile(
+  directory: string,
+  name: string,
+  algorithm: string,
+  delta = false,
+): Promise<ArtifactFile> {
   const target = artifactPath(directory, name);
   // Never follow a parent link, even if files changed since the directory scan.
   let parent = directory;
@@ -54,7 +59,7 @@ async function file(directory: string, name: string, algorithm: string): Promise
       }
       throw error;
     });
-    if (!stat) {
+    if (!stat || (delta && !stat.isDirectory())) {
       return { path: name, kind: 'missing', mode: 0, hash: '', bytes: 0 };
     }
     if (!stat.isDirectory() || stat.isSymbolicLink()) {
@@ -67,7 +72,7 @@ async function file(directory: string, name: string, algorithm: string): Promise
     }
     throw error;
   });
-  if (!info) {
+  if (!info || (delta && info.isDirectory())) {
     return { path: name, kind: 'missing', mode: 0, hash: '', bytes: 0 };
   }
   if (info.isSymbolicLink()) {
@@ -80,7 +85,7 @@ async function file(directory: string, name: string, algorithm: string): Promise
       hash: createHash(algorithm).update(`blob ${link.length}\0`).update(link).digest('hex'),
     };
   }
-  if (!info.isFile() || info.nlink !== 1 || info.size > byteLimit) {
+  if (!info.isFile() || info.nlink !== 1 || (!delta && info.size > byteLimit)) {
     throw new OperationError('artifactUnsafe');
   }
   const handle = await open(
@@ -96,7 +101,7 @@ async function file(directory: string, name: string, algorithm: string): Promise
     let read = 0;
     for await (const bytes of handle.createReadStream({ autoClose: false })) {
       read += bytes.length;
-      if (read > byteLimit) {
+      if (!delta && read > byteLimit) {
         throw new OperationError('artifactUnsafe');
       }
       hash.update(bytes);
@@ -144,7 +149,7 @@ export async function gitFiles(git: GitProcess, directory: string): Promise<Arti
   const files: ArtifactFile[] = [];
   let bytes = 0;
   for (const name of names) {
-    const item = await file(directory, name, algorithm);
+    const item = await readArtifactFile(directory, name, algorithm);
     bytes += item.bytes;
     if (bytes > byteLimit || files.length >= 20_000) {
       throw new OperationError('artifactUnsafe');
@@ -183,7 +188,7 @@ export async function inventory(git: GitProcess, directory: string) {
       if (entry.isDirectory()) {
         const omit =
           !skip &&
-          generated.has(entry.name) &&
+          generatedDirectories.has(entry.name) &&
           !tracked.some((p) => p === name || p.startsWith(name + '/'));
         if (omit) {
           excluded.push(name);
@@ -191,7 +196,7 @@ export async function inventory(git: GitProcess, directory: string) {
         // Even excluded directories must not hide a nested repository.
         await scan(name, skip || omit);
       } else if (!skip) {
-        const item = await file(directory, name, algorithm);
+        const item = await readArtifactFile(directory, name, algorithm);
         bytes += item.bytes;
         if (bytes > byteLimit || files.length >= 20_000) {
           throw new OperationError('artifactUnsafe');
@@ -203,7 +208,7 @@ export async function inventory(git: GitProcess, directory: string) {
   await scan('');
   for (const name of tracked) {
     if (!files.some((f) => f.path === name)) {
-      files.push(await file(directory, name, algorithm));
+      files.push(await readArtifactFile(directory, name, algorithm));
     }
   }
   files.sort((a, b) => a.path.localeCompare(b.path));
@@ -221,18 +226,24 @@ export function contentHash(files: ArtifactFile[]) {
       })),
   );
 }
-export async function treeFiles(git: GitProcess, directory: string, ref: string) {
+export async function treeFiles(
+  git: GitProcess,
+  directory: string,
+  ref: string,
+  names?: Set<string>,
+) {
   const tree = new Map<string, { mode: string; hash: string }>();
-  for (const record of (await git.checked(['ls-tree', '-r', '-z', ref], directory))
-    .split('\0')
-    .filter(Boolean)) {
-    const tab = record.indexOf('\t');
-    const [mode, type, hash] = record.slice(0, tab).split(' ');
+  await git.checkedRecords(['ls-tree', '-r', '-z', ref], directory, (entry) => {
+    const tab = entry.indexOf(9);
+    const [mode, type, hash] = entry.toString('ascii', 0, tab).split(' ');
     if (tab < 0 || type !== 'blob' || !validCommit(hash)) {
       throw new OperationError('artifactUnsafe');
     }
-    tree.set(record.slice(tab + 1), { mode, hash });
-  }
+    const name = entry.toString('utf8', tab + 1);
+    if (!names || names.has(name)) {
+      tree.set(name, { mode, hash });
+    }
+  });
   return tree;
 }
 export function sameFiles(left: ArtifactFile[], right: ArtifactFile[]) {
@@ -246,6 +257,7 @@ export async function verifyResidual(
   files: ArtifactFile[],
   excluded: string[],
   algorithm: string,
+  baseline?: Map<string, { mode: string; hash: string }>,
 ) {
   let entries = 0;
   async function scan(relative: string) {
@@ -262,9 +274,17 @@ export async function verifyResidual(
       if (entry.isDirectory()) {
         await scan(name);
       } else if (!excluded.some((p) => name.startsWith(p + '/'))) {
-        const item = await file(directory, name, algorithm);
+        const item = await readArtifactFile(directory, name, algorithm);
         const expected = files.find((f) => f.path === name);
-        if (!expected || contentHash([item]) !== contentHash([expected])) {
+        const original = baseline?.get(name);
+        if (
+          expected
+            ? contentHash([item]) !== contentHash([expected])
+            : !original ||
+              original.hash !== item.hash ||
+              (original.mode === '120000') !== (item.kind === 'link') ||
+              (original.mode === '100755') !== (item.kind === 'file' && Boolean(item.mode & 0o111))
+        ) {
           throw new OperationError('artifactChanged');
         }
       }

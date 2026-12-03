@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { TaskDraft, ConnectionSummary } from '../../src/shared/model';
-import type { ArtifactMerge, TaskArtifactStatus, SavedArtifact } from '../../src/shared/artifacts';
+import type {
+  ArtifactMerge,
+  ArtifactRepository,
+  TaskArtifactStatus,
+  SavedArtifact,
+} from '../../src/shared/artifacts';
 import { terminalStatuses, type ExecutionAction } from '../../src/shared/execution';
 import { toAppError, type AppError } from '../../src/shared/errors';
 import { useUI } from './context';
@@ -269,23 +274,39 @@ function FileManifest({ artifact }: { artifact: TaskArtifactStatus }) {
         <dd>{artifact.head.slice(0, 12)}</dd>
       </dl>
       <strong>{tr(artifact.accepted ? 'artifactAccepted' : 'artifactUnaccepted')}</strong>
-      <details>
-        <summary>
-          {tr('artifactFiles')} ({artifact.changedFiles?.length ?? 0})
-        </summary>
-        {artifact.changedFiles?.length ? (
-          <ul>
-            {artifact.changedFiles.map((file) => (
-              <li key={file.path}>
-                <code>{file.status}</code> {file.previousPath ? `${file.previousPath} → ` : ''}
-                {file.path}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>{tr('artifactNoChanges')}</p>
-        )}
-      </details>
+      {artifact.repositories ? (
+        <details>
+          <summary>
+            {tr('artifactRepositories')} ({artifact.repositories.length})
+          </summary>
+          {artifact.repositories.map((repo) => (
+            <RepositoryManifest
+              key={JSON.stringify([repo.path, artifact.token])}
+              repo={repo}
+              taskId={artifact.taskId}
+              token={artifact.token}
+            />
+          ))}
+        </details>
+      ) : (
+        <details>
+          <summary>
+            {tr('artifactFiles')} ({artifact.changedFiles?.length ?? 0})
+          </summary>
+          {artifact.changedFiles?.length ? (
+            <ul>
+              {artifact.changedFiles.map((file) => (
+                <li key={file.path}>
+                  <code>{file.status}</code> {file.previousPath ? `${file.previousPath} → ` : ''}
+                  {file.path}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>{tr('artifactNoChanges')}</p>
+          )}
+        </details>
+      )}
       <details>
         <summary>
           {tr('artifactExcluded')} ({artifact.excluded.length})
@@ -297,6 +318,65 @@ function FileManifest({ artifact }: { artifact: TaskArtifactStatus }) {
         </ul>
       </details>
     </>
+  );
+}
+function RepositoryManifest({
+  repo,
+  taskId,
+  token,
+}: {
+  repo: ArtifactRepository;
+  taskId: string;
+  token: string;
+}) {
+  const { execute, snapshot, tr } = useUI();
+  const [files, setFiles] = useState(repo.changes);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<AppError>();
+  const more = async () => {
+    setLoading(true);
+    setError(undefined);
+    try {
+      const { artifactFiles } = await execute({
+        kind: 'git.artifactFiles',
+        taskId,
+        path: repo.path,
+        offset: files.length,
+        token,
+      });
+      if (artifactFiles?.offset === files.length) {
+        setFiles([...files, ...artifactFiles.changes]);
+      }
+    } catch (cause) {
+      setError(toAppError(cause));
+    } finally {
+      setLoading(false);
+    }
+  };
+  return (
+    <details>
+      <summary>
+        {repo.path || tr('artifactRootRepository')} · {repo.head.slice(0, 12)} · {repo.changeCount}
+      </summary>
+      <ul>
+        {files.map((change) => (
+          <li key={change.path}>
+            <code>{change.status}</code> {change.path}
+            {change.gitlink &&
+              ` · ${change.before?.slice(0, 12) ?? ''} → ${change.after?.slice(0, 12) ?? ''}`}
+            {change.gitlink &&
+              change.index !== change.after &&
+              ` (${change.index?.slice(0, 12) ?? ''})`}
+          </li>
+        ))}
+      </ul>
+      {error && <ErrorNotice error={error} locale={snapshot.locale} />}
+      {files.length < repo.changeCount && (
+        <button disabled={loading} onClick={() => void more()}>
+          {tr('artifactMoreFiles')}
+        </button>
+      )}
+    </details>
   );
 }
 type Operation = 'commit' | 'merge' | 'cleanup' | 'complete' | 'abort';
@@ -322,6 +402,9 @@ export function ArtifactPanel({ task, expanded }: { task: TaskDraft; expanded: b
     return null;
   }
   const blocked = loading || Boolean(execution.gitOperationTaskId);
+  const mergePending = Boolean(
+    value?.repositoryMerge && !['integrated', 'aborted'].includes(value.repositoryMerge.state),
+  );
   const stateLabels = {
     ready: 'artifactReady',
     committed: 'artifactCommitted',
@@ -364,6 +447,7 @@ export function ArtifactPanel({ task, expanded }: { task: TaskDraft; expanded: b
                     blocked ||
                     active ||
                     Boolean(value.cleanupOperationId) ||
+                    mergePending ||
                     Boolean(value.merge && !['integrated', 'aborted'].includes(value.merge.state))
                   }
                   onClick={() => setOperation('commit')}
@@ -374,17 +458,20 @@ export function ArtifactPanel({ task, expanded }: { task: TaskDraft; expanded: b
                   disabled={
                     blocked ||
                     active ||
-                    !value.accepted ||
-                    Boolean(value.changes) ||
-                    Boolean(entry?.pending)
+                    (!mergePending && (!value.accepted || Boolean(value.changes))) ||
+                    (Boolean(entry?.pending) && !mergePending) ||
+                    (Boolean(value.repositories) &&
+                      !mergePending &&
+                      !value.repositories!.some((repo) => repo.needsMerge))
                   }
                   onClick={() => setOperation('merge')}
                 >
-                  {tr('artifactMerge')}
+                  {tr(mergePending ? 'artifactRetry' : 'artifactMerge')}
                 </button>
                 <button
                   disabled={
                     blocked ||
+                    mergePending ||
                     Boolean(value.merge && !['integrated', 'aborted'].includes(value.merge.state))
                   }
                   onClick={() => setOperation('cleanup')}
@@ -412,9 +499,13 @@ export function ArtifactPanel({ task, expanded }: { task: TaskDraft; expanded: b
                   taskId: task.id,
                   source: task,
                   baseBranch:
-                    value.merge?.state === 'integrated'
-                      ? value.merge.targetBranch
-                      : value.sourceBranch,
+                    value.repositoryMerge?.state === 'integrated'
+                      ? value.repositoryMerge.steps.find((step) => !step.path)?.branch
+                      : value.merge?.state === 'integrated'
+                        ? value.merge.targetBranch
+                        : value.sourceBranch === '(detached HEAD)'
+                          ? undefined
+                          : value.sourceBranch,
                 })
               }
             >
@@ -448,15 +539,25 @@ export function ArtifactPanel({ task, expanded }: { task: TaskDraft; expanded: b
           </div>
         </>
       )}
-      {operation && value && (
-        <ArtifactDialog
-          key={`${task.id}:${operation}`}
-          task={task}
+      {operation === 'merge' && value?.repositories ? (
+        <RepositoryMergeDialog
+          taskId={task.id}
           initial={value}
-          operation={operation}
           onClose={() => setOperation(undefined)}
           onUpdated={setValue}
         />
+      ) : (
+        operation &&
+        value && (
+          <ArtifactDialog
+            key={`${task.id}:${operation}`}
+            task={task}
+            initial={value}
+            operation={operation}
+            onClose={() => setOperation(undefined)}
+            onUpdated={setValue}
+          />
+        )
       )}
     </section>
   );
@@ -546,6 +647,169 @@ function MergeActions({
         </button>
       </div>
     </section>
+  );
+}
+function RepositoryMergeDialog({
+  taskId,
+  initial,
+  onClose,
+  onUpdated,
+}: {
+  taskId: string;
+  initial: TaskArtifactStatus;
+  onClose(): void;
+  onUpdated(value: TaskArtifactStatus): void;
+}) {
+  const { execute, tr, snapshot } = useUI();
+  const [value, setValue] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<AppError>();
+  const repositories = initial.repositories!.filter((repo) => repo.needsMerge);
+  const defaultBranch = (repo: ArtifactRepository) =>
+    repo.sourceBranch && Object.hasOwn(repo.branchHeads, repo.sourceBranch)
+      ? repo.sourceBranch
+      : '';
+  const [branches, setBranches] = useState(() =>
+    Object.fromEntries(repositories.map((repo) => [repo.path, defaultBranch(repo)])),
+  );
+  const preview =
+    value.repositoryMerge && !['integrated', 'aborted'].includes(value.repositoryMerge.state)
+      ? value.repositoryMerge
+      : undefined;
+  const operationId = useRef(preview?.operationId ?? crypto.randomUUID()).current;
+  const canPublish = preview?.state === 'previewed' || preview?.state === 'publishing';
+  const run = async (action: ExecutionAction) => {
+    setError(undefined);
+    setBusy(true);
+    try {
+      const reply = await execute(action);
+      if (reply.artifact) {
+        setValue(reply.artifact);
+        onUpdated(reply.artifact);
+        if (['integrated', 'aborted'].includes(reply.artifact.repositoryMerge?.state ?? '')) {
+          onClose();
+        }
+      }
+    } catch (cause) {
+      setError(toAppError(cause));
+      if (action.kind !== 'git.openMerge') {
+        const reply = await execute({ kind: 'git.artifacts', taskId }).catch(() => undefined);
+        if (reply?.artifact) {
+          setValue(reply.artifact);
+          onUpdated(reply.artifact);
+        }
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  const submit = () =>
+    canPublish
+      ? run({ kind: 'git.graph.publish', taskId, operationId, token: preview!.token! })
+      : run({
+          kind: 'git.graph.preview',
+          taskId,
+          operationId,
+          token: value.token,
+          targets: repositories.map((repo) => ({
+            path: repo.path,
+            branch: branches[repo.path],
+            head: repo.branchHeads[branches[repo.path]],
+          })),
+        });
+  return (
+    <Dialog
+      title={tr('artifactMerge')}
+      busy={busy}
+      onClose={onClose}
+      footer={
+        <>
+          <button disabled={busy} onClick={onClose}>
+            {tr('cancel')}
+          </button>
+          {preview && preview.state !== 'publishing' && (
+            <button
+              disabled={busy}
+              onClick={() => void run({ kind: 'git.graph.abort', taskId, operationId })}
+            >
+              {tr('artifactMergeAbort')}
+            </button>
+          )}
+          <button
+            className="primary"
+            disabled={busy || (!preview && repositories.some((repo) => !branches[repo.path]))}
+            onClick={() => void submit()}
+          >
+            {tr(
+              canPublish
+                ? 'artifactPublishMerge'
+                : preview?.state === 'conflicted'
+                  ? 'artifactPreviewAgain'
+                  : 'artifactPreviewMerge',
+            )}
+          </button>
+        </>
+      }
+    >
+      {error && <ErrorNotice error={error} locale={snapshot.locale} />}
+      {preview
+        ? preview.steps.map((step) => (
+            <section className="merge-actions" key={step.path}>
+              <strong>{step.path || tr('artifactRootRepository')}</strong> · {step.branch}
+              <p>
+                <code>
+                  {step.head.slice(0, 12)}
+                  {step.result ? ` → ${step.result.slice(0, 12)}` : ''}
+                </code>
+                {preview.state === 'publishing' &&
+                  ` · ${tr(step.published ? 'artifactPublishedRepository' : 'artifactPendingRepository')}`}
+              </p>
+              {Boolean(step.conflicts?.length) && (
+                <>
+                  <ul>
+                    {step.conflicts!.map((file) => (
+                      <li key={file}>{file}</li>
+                    ))}
+                  </ul>
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      void run({
+                        kind: 'git.openMerge',
+                        taskId,
+                        operationId,
+                        repositoryPath: step.path,
+                      })
+                    }
+                  >
+                    {tr('artifactMergeOpen')}
+                  </button>
+                </>
+              )}
+            </section>
+          ))
+        : repositories.map((repo) => (
+            <label key={repo.path}>
+              {repo.path || tr('artifactRootRepository')}
+              <select
+                value={branches[repo.path]}
+                disabled={busy}
+                onChange={(event) => setBranches({ ...branches, [repo.path]: event.target.value })}
+              >
+                <option value="">
+                  {tr(
+                    Object.keys(repo.branchHeads).length ? 'selectBranch' : 'artifactNoLocalTarget',
+                  )}
+                </option>
+                {Object.entries(repo.branchHeads).map(([name, head]) => (
+                  <option key={name} value={name}>
+                    {name} · {head.slice(0, 12)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+    </Dialog>
   );
 }
 function ArtifactDialog({

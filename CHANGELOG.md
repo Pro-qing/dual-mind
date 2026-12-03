@@ -2,6 +2,12 @@
 
 [简体中文](./CHANGELOG.zh.md) · [Project home](./README.md)
 
+## 0.1.8 — Git worktrees and recursive submodules (locally prepared, 2026-12-03)
+
+- Run tasks from linked worktrees, submodule roots or detached HEAD. Dedicated tasks check out recursive submodules at the commits recorded in the selected baseline.
+- Review changes by repository, commit from the deepest level upward, and preview integration before applying it to local branches. Retry an interrupted integration from its saved progress.
+- Preserve staged and unstaged changes in per-repository snapshots. The snapshot limit counts changes that need saving. [Version notes](./docs/en/release-notes-0.1.8.md)
+
 ## 0.1.7 — Large Git repositories (locally prepared, 2026-12-02)
 
 - Stream submodule and uncommitted-change checks so large repositories can load their branch information and prepare task workspaces.

@@ -82,6 +82,7 @@ async function setup(
     mutateCheck?: boolean;
     switchDuringCheck?: boolean;
     autonomous?: boolean;
+    artifactDirectory?: string;
     readingOnly?: boolean;
     unavailable?: boolean;
     shutdownFailure?: boolean;
@@ -389,7 +390,9 @@ async function setup(
                       ? {
                           name: 'write_file',
                           arguments: JSON.stringify({
-                            path: 'file.txt',
+                            path: options.artifactDirectory
+                              ? `${options.artifactDirectory}/file.txt`
+                              : 'file.txt',
                             content:
                               workerStep === 1 && !options.readingOnly && !options.fixedInitially
                                 ? 'bad'
@@ -401,6 +404,7 @@ async function setup(
                             name: 'run_command',
                             arguments: JSON.stringify({
                               name: 'Verify artifact',
+                              cwd: options.artifactDirectory,
                               command: options.realCommands
                                 ? nodeCommand(
                                     options.backgroundCommand
@@ -896,6 +900,45 @@ test('task creation and execution prepare a clean repository with Git listings b
   assert.equal(await readFile(join(run.directory!, fileName(fileCount - 1)), 'utf8'), 'baseline');
   await h.service.request({ kind: 'stop', runId: run.id });
   assert.equal(run.status, 'stopped');
+});
+
+test('execution writes and runs a build check inside the selected submodule', async (t) => {
+  const h = await setup(t, {
+    artifactDirectory: 'modules/child',
+    autonomous: true,
+    realCommands: true,
+    readingOnly: true,
+  });
+  const child = await mkdtemp(join(tmpdir(), 'dualmind-execution-child-'));
+  t.after(() => rm(child, { recursive: true, force: true }));
+  for (const args of [
+    ['init', '--quiet'],
+    ['symbolic-ref', 'HEAD', 'refs/heads/main'],
+    ['config', 'user.name', 'Fixture'],
+    ['config', 'user.email', 'fixture@example.invalid'],
+  ]) {
+    await h.git.checked(args, child);
+  }
+  await writeFile(join(child, 'file.txt'), 'baseline');
+  await h.git.checked(['add', 'file.txt'], child);
+  await h.git.checked(['commit', '-m', 'child fixture'], child);
+  await h.git.checked(
+    ['-c', 'protocol.file.allow=always', 'submodule', 'add', '--', child, 'modules/child'],
+    h.repo,
+  );
+  await h.git.checked(['commit', '-m', 'register child'], h.repo);
+  const { repository } = await h.service.request({ kind: 'git.branches' });
+  assert.equal(repository?.dirty, false);
+  await h.service.request({ kind: 'start', taskId: h.task.id });
+  await waitUntil(() => terminalStatuses.includes(h.records.runs[0].status));
+  const run = h.records.runs[0];
+  assert.equal(run.status, 'completed', run.error);
+  assert.equal(run.git?.graph?.repositories.length, 2);
+  assert.equal(await readFile(join(run.directory!, 'modules/child/file.txt'), 'utf8'), 'fixed');
+  assert.equal(await readFile(join(h.repo, 'modules/child/file.txt'), 'utf8'), 'baseline');
+  const { artifact } = await h.service.request({ kind: 'git.artifacts', taskId: h.task.id });
+  assert.equal(artifact?.accepted, true);
+  assert.equal(artifact?.repositories?.[1]?.changes[0]?.path, 'file.txt');
 });
 
 test(

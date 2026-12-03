@@ -16,6 +16,8 @@ export type GitErrorCode =
   | 'noCommit'
   | 'detachedHead'
   | 'submodulesUnsupported'
+  | 'submoduleObjectMissing'
+  | 'submoduleLayoutChanged'
   | 'dirtyRepository'
   | 'workspaceConflict'
   | 'workspaceChanged'
@@ -72,6 +74,15 @@ const gitCommands = new Set([
   'check-ref-format',
   'commit',
   'config',
+  'commit-tree',
+  'checkout-index',
+  'diff-tree',
+  'fetch',
+  'init',
+  'read-tree',
+  'reset',
+  'update-index',
+  'write-tree',
   'diff',
   'for-each-ref',
   'hash-object',
@@ -200,6 +211,7 @@ export class GitProcess {
     cwd?: string,
     signal?: AbortSignal,
     records?: NulRecords,
+    long = false,
   ): Promise<GitBytes> {
     const overrides: string[] = [];
     if (cwd && args[0] !== 'config') {
@@ -233,7 +245,9 @@ export class GitProcess {
         );
       }
     }
-    return this.execute(args[0], [...overrides, ...args], cwd, signal, 'command', records);
+    const command =
+      args.find((item, index) => item !== '-c' && args[index - 1] !== '-c') ?? 'other';
+    return this.execute(command, [...overrides, ...args], cwd, signal, 'command', records, long);
   }
   private execute(
     command: string,
@@ -242,6 +256,7 @@ export class GitProcess {
     signal: AbortSignal | undefined,
     phase: GitDiagnostic['gitPhase'],
     records?: NulRecords,
+    long = false,
   ): Promise<GitBytes> {
     checkGitCancellation(signal);
     const diagnostic: GitDiagnostic = {
@@ -291,6 +306,10 @@ export class GitProcess {
             'commit.gpgSign=false',
             '-c',
             'merge.autoStash=false',
+            '-c',
+            'gc.auto=0',
+            '-c',
+            'fetch.recurseSubmodules=false',
             ...args,
           ],
           {
@@ -324,15 +343,18 @@ export class GitProcess {
       };
       const abort = () =>
         fail(new GitTaskError('executionStopped', 'Git operation cancelled.', diagnostic));
-      const timer = setTimeout(() => {
-        fail(
-          new GitTaskError(
-            'gitTimeout',
-            'Git operation timed out; inspect the task workspace before retrying.',
-            diagnostic,
-          ),
-        );
-      }, this.options.timeoutMs ?? 20_000);
+      const timer = setTimeout(
+        () => {
+          fail(
+            new GitTaskError(
+              'gitTimeout',
+              'Git operation timed out; inspect the task workspace before retrying.',
+              diagnostic,
+            ),
+          );
+        },
+        this.options.timeoutMs ?? (long ? 600_000 : 20_000),
+      );
       const collect = (data: Buffer, channel: 'stdoutBytes' | 'stderrBytes') => {
         if (failure) {
           return;
@@ -396,6 +418,9 @@ export class GitProcess {
     this.requireSuccess(result);
     return result.stdout;
   }
+  async checkedLong(args: readonly string[], cwd: string, signal?: AbortSignal): Promise<void> {
+    this.requireSuccess(await this.runBytes(args, cwd, signal, undefined, true));
+  }
   private requireSuccess({ code, diagnostic }: Pick<GitResult, 'code' | 'diagnostic'>): void {
     if (code !== 0) {
       throw new GitTaskError(
@@ -413,11 +438,27 @@ export class GitProcess {
     finish?: () => void,
   ): Promise<boolean> {
     let found = false;
-    const records = new NulRecords(this.maxBytes, (record) => {
-      if (matches(record)) {
-        found = true;
-      }
-    });
+    await this.checkedRecords(
+      args,
+      cwd,
+      (record) => {
+        if (matches(record)) {
+          found = true;
+        }
+      },
+      signal,
+      finish,
+    );
+    return found;
+  }
+  async checkedRecords(
+    args: readonly string[],
+    cwd: string,
+    accept: (record: Buffer) => void,
+    signal?: AbortSignal,
+    finish?: () => void,
+  ): Promise<void> {
+    const records = new NulRecords(this.maxBytes, accept);
     const result = await this.runBytes(args, cwd, signal, records);
     this.requireSuccess(result);
     try {
@@ -426,7 +467,6 @@ export class GitProcess {
     } catch (error) {
       throw recordFailure(error, result.diagnostic);
     }
-    return found;
   }
   hasIndexSubmodules(cwd: string, signal?: AbortSignal): Promise<boolean> {
     return this.hasMatchingRecord(

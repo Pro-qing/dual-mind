@@ -1,12 +1,40 @@
+import { captureRepository, taskRepositories } from './repositoryChanges';
+import {
+  acceptGraph,
+  commitGraph,
+  graphArtifactToken,
+  graphCurrent,
+  inspectGraph,
+} from './graphArtifacts';
+import {
+  graphMergeActive,
+  type GraphArtifactContext,
+  type GraphArtifactEntry,
+} from './graphArtifactState';
+import {
+  abortGraphMerge,
+  graphMergeDirectory,
+  previewGraphMerge,
+  publishGraphMerge,
+} from './graphMerge';
+import { cleanupGraph, restoreGraph, verifyGraphSnapshot } from './graphSnapshots';
+import {
+  repositoryForPath,
+  relativeToRepository,
+  repositoryPath,
+  registeredWorktrees,
+} from './repositoryGraph';
 import { mkdir, realpath, lstat, rm, chmod } from 'node:fs/promises';
 import * as path from 'node:path';
 import type { StateStorage } from '../core/store';
 import { OperationError } from '../shared/errors';
 import type { TaskDraft } from '../shared/model';
 import type { TaskGitWorkspace } from '../shared/execution';
+import { artifactPageSize } from '../shared/artifacts';
 import type {
   ArtifactFile,
   ArtifactMerge,
+  RepositoryMergeTarget,
   SavedArtifact,
   TaskArtifactStatus,
 } from '../shared/artifacts';
@@ -43,9 +71,7 @@ interface CleanupOperation {
   residual?: ArtifactFile[];
   algorithm?: string;
 }
-interface ArtifactEntry {
-  taskId: string;
-  accepted?: { runId: string; revision: string; content: string };
+interface ArtifactEntry extends GraphArtifactEntry {
   commit?: CommitOperation;
   merge?: ArtifactMerge;
   cleanup?: CleanupOperation;
@@ -58,6 +84,8 @@ interface ArtifactData {
 }
 export interface ArtifactPorts {
   state: StateStorage;
+  ensureDirectory(directory: string): Promise<void>;
+  savedDirectory(commonDir: string, taskId: string): Promise<string>;
   source(): Promise<{ repository: string; commonDir: string; storage: string }>;
   registered(taskId: string): Promise<TaskGitWorkspace>;
   fingerprint(taskId: string): Promise<string>;
@@ -149,19 +177,29 @@ export class TaskArtifacts {
     }
   }
   committedHead(taskId: string) {
-    return this.entry(taskId).commit?.result;
+    const entry = this.entry(taskId);
+    return entry.graphCommit?.result ?? entry.commit?.result;
+  }
+  committedRepositories(taskId: string) {
+    const commit = this.entry(taskId).graphCommit;
+    return commit?.result
+      ? Object.fromEntries(commit.steps.map((step) => [step.path, step.result!]))
+      : undefined;
   }
   states() {
     return this.data().tasks.map((entry) => ({
       taskId: entry.taskId,
-      cleaned: entry.cleanup?.stage === 'cleaned',
+      cleaned: entry.cleanup?.stage === 'cleaned' || entry.graphCleanup?.stage === 'cleaned',
       pending: Boolean(
+        graphMergeActive(entry) ||
+        (entry.graphCommit && !entry.graphCommit.result) ||
+        (entry.graphCleanup && entry.graphCleanup.stage !== 'cleaned') ||
         activeMerge(entry) ||
         (entry.commit && !entry.commit.result) ||
         (entry.cleanup && entry.cleanup.stage !== 'cleaned') ||
         (entry.restore && !entry.restore.complete),
       ),
-      snapshotId: entry.cleanup?.snapshotId,
+      snapshotId: entry.graphCleanup?.snapshotId ?? entry.cleanup?.snapshotId,
       merge: entry.merge,
     }));
   }
@@ -182,6 +220,38 @@ export class TaskArtifacts {
       return action(record);
     });
   }
+  private graphContext(
+    record: TaskGitWorkspace,
+    entry = this.entry(record.taskId),
+  ): GraphArtifactContext {
+    return {
+      record,
+      entry,
+      ports: this.ports,
+      git: this.git,
+      save: (snapshot) => this.save(entry, snapshot),
+      snapshot: (id) => this.data().saved.find((item) => item.id === id),
+    };
+  }
+  async graphMergeAction(
+    taskId: string,
+    operationId: string,
+    action: 'preview' | 'publish' | 'abort',
+    token = '',
+    targets: RepositoryMergeTarget[] = [],
+  ) {
+    identity(operationId);
+    return this.locked(taskId, (record) => {
+      const context = this.graphContext(record);
+      if (action === 'preview') {
+        return previewGraphMerge(context, operationId, token, targets);
+      }
+      if (action === 'publish') {
+        return publishGraphMerge(context, operationId, token);
+      }
+      return abortGraphMerge(context, operationId);
+    });
+  }
   private managed(record: TaskGitWorkspace) {
     if ((record.strategy?.mode ?? 'managed') !== 'managed') {
       throw new OperationError('artifactManagedOnly');
@@ -196,17 +266,10 @@ export class TaskArtifacts {
     return !value.code && validCommit(sha) ? sha : undefined;
   }
   private async registrations(repository: string) {
-    return (await this.git.checked(['worktree', 'list', '--porcelain'], repository))
-      .split('\n\n')
-      .filter(Boolean)
-      .map((block) => {
-        const lines = block.split('\n');
-        return {
-          directory: lines.find((l) => l.startsWith('worktree '))?.slice(9) ?? '',
-          branch: lines.find((l) => l.startsWith('branch '))?.slice(7),
-          head: lines.find((l) => l.startsWith('HEAD '))?.slice(5),
-        };
-      });
+    return (await registeredWorktrees(this.git, repository)).map((entry) => ({
+      ...entry,
+      branch: entry.branch ? `refs/heads/${entry.branch}` : undefined,
+    }));
   }
   private async directory(record: TaskGitWorkspace, allowDetached = false) {
     if (!(await exists(record.directory))) {
@@ -237,6 +300,21 @@ export class TaskArtifacts {
     }
     return true;
   }
+  private nativeDelta(record: TaskGitWorkspace, base?: string, ignored = false) {
+    return captureRepository(this.git, record, taskRepositories(record)[0], undefined, {
+      base,
+      ignored,
+    });
+  }
+  private async nativeContent(record: TaskGitWorkspace, expected?: string) {
+    // Acceptance and interrupted commits from earlier versions carry the original content hash.
+    return expected && !expected.startsWith('delta:')
+      ? contentHash(await gitFiles(this.git, record.directory))
+      : `delta:${(await this.nativeDelta(record)).content}`;
+  }
+  private nativeInventory(record: TaskGitWorkspace, head: string, delta = true) {
+    return delta ? this.nativeDelta(record, head, true) : inventory(this.git, record.directory);
+  }
   private async current(record: TaskGitWorkspace, cleanup = false) {
     const present = await this.directory(record, cleanup);
     const entry = this.entry(record.taskId);
@@ -260,8 +338,12 @@ export class TaskArtifacts {
       };
     }
     const head = await this.head(record.directory);
-    const captured = await inventory(this.git, record.directory);
-    const content = contentHash(await gitFiles(this.git, record.directory));
+    const saved = this.data().saved.find((item) => item.id === entry.cleanup?.snapshotId);
+    const captured = await this.nativeInventory(record, head, !saved || Boolean(saved.delta));
+    const content = await this.nativeContent(
+      record,
+      entry.commit && !entry.commit.result ? entry.commit.content : entry.accepted?.content,
+    );
     const changes = await this.git.checked(
       ['status', '--porcelain=v1', '--untracked-files=all'],
       record.directory,
@@ -284,6 +366,27 @@ export class TaskArtifacts {
   async inspect(taskId: string): Promise<TaskArtifactStatus> {
     return this.locked(taskId, (record) => this.inspectRecord(record));
   }
+  async artifactFiles(taskId: string, relative: string, offset: number, token: string) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || typeof relative !== 'string') {
+      throw new OperationError('invalidExecution');
+    }
+    return this.locked(taskId, async (record) => {
+      if (!record.graph || record.lifecycle) {
+        throw new OperationError('artifactChanged');
+      }
+      const state = await graphCurrent(this.graphContext(record));
+      this.checkToken(graphArtifactToken(record, state.revision), token);
+      const repository = state.deltas.find((item) => item.repo.path === relative);
+      if (!repository) {
+        throw new OperationError('artifactChanged');
+      }
+      return {
+        changes: repository.changes.slice(offset, offset + artifactPageSize),
+        offset,
+        total: repository.changes.length,
+      };
+    });
+  }
   async fileChanges(taskId: string) {
     return this.locked(taskId, async (record) => (await this.fileDiffs(record)).changes);
   }
@@ -304,6 +407,49 @@ export class TaskArtifacts {
   private async fileDiffs(record: TaskGitWorkspace, filename?: string) {
     if (record.lifecycle === 'cleaned') {
       throw new OperationError('workspaceArchived');
+    }
+    if (record.graph) {
+      const state = await graphCurrent(this.graphContext(record));
+      const selected =
+        filename === undefined ? undefined : repositoryForPath(record.graph.repositories, filename);
+      const files = [];
+      let diff;
+      for (const delta of state.deltas) {
+        const local =
+          selected === delta.repo && filename
+            ? relativeToRepository(delta.repo, filename)
+            : undefined;
+        const result = await collectTaskFileDiffs(
+          this.git,
+          record.taskId,
+          delta.directory,
+          delta.repo.baseCommit,
+          delta.head,
+          local,
+        );
+        for (const file of result.changes.files) {
+          files.push({
+            ...file,
+            path: repositoryPath(delta.repo, file.path),
+            ...(file.previousPath
+              ? { previousPath: repositoryPath(delta.repo, file.previousPath) }
+              : {}),
+          });
+        }
+        if (result.diff) {
+          diff = {
+            ...result.diff,
+            file: {
+              ...result.diff.file,
+              path: filename!,
+              ...(result.diff.file.previousPath
+                ? { previousPath: repositoryPath(delta.repo, result.diff.file.previousPath) }
+                : {}),
+            },
+          };
+        }
+      }
+      return { changes: { token: state.revision, files }, diff };
     }
     if (!(await this.directory(record)) || !validCommit(record.baseCommit)) {
       throw new OperationError('artifactChanged');
@@ -333,6 +479,9 @@ export class TaskArtifacts {
     return result;
   }
   private async inspectRecord(record: TaskGitWorkspace): Promise<TaskArtifactStatus> {
+    if (record.graph) {
+      return inspectGraph(this.graphContext(record));
+    }
     let entry = this.entry(record.taskId);
     if (activeMerge(entry) || entry.merge?.directoryRetained) {
       await this.validateMergeDirectory(record, entry.merge!, true);
@@ -349,7 +498,7 @@ export class TaskArtifacts {
         if (
           message.includes(`DualMind-Operation: ${entry.commit.id}`) &&
           parent === entry.commit.before &&
-          contentHash(await gitFiles(this.git, record.directory)) === entry.commit.content
+          (await this.nativeContent(record, entry.commit.content)) === entry.commit.content
         ) {
           entry.commit.result = head;
           await this.save(entry);
@@ -442,16 +591,19 @@ export class TaskArtifacts {
       if ((record.strategy?.mode ?? 'managed') !== 'managed') {
         return;
       }
+      if (record.graph) {
+        return acceptGraph(this.graphContext(record), runId, revision);
+      }
       const before = await this.ports.fingerprint(taskId);
       if (before !== revision) {
         throw new OperationError('artifactChanged');
       }
-      const files = await gitFiles(this.git, record.directory);
+      const content = await this.nativeContent(record);
       if ((await this.ports.fingerprint(taskId)) !== revision) {
         throw new OperationError('artifactChanged');
       }
       const entry = this.entry(taskId);
-      entry.accepted = { runId, revision, content: contentHash(files) };
+      entry.accepted = { runId, revision, content };
       await this.save(entry);
     });
   }
@@ -466,6 +618,9 @@ export class TaskArtifacts {
       throw new OperationError('invalidExecution');
     }
     return this.locked(taskId, async (record) => {
+      if (record.graph) {
+        return commitGraph(this.graphContext(record), operationId, token, message.trim());
+      }
       this.managed(record);
       if (record.lifecycle === 'cleaned') {
         throw new OperationError('workspaceArchived');
@@ -504,7 +659,7 @@ export class TaskArtifacts {
       if (current.changes) {
         await this.git.checked(['add', '-A', '--', '.'], record.directory);
         if (
-          contentHash(await gitFiles(this.git, record.directory)) !== entry.commit.content ||
+          (await this.nativeContent(record, entry.commit.content)) !== entry.commit.content ||
           (await this.head(record.directory)) !== entry.commit.before
         ) {
           throw new OperationError('artifactChanged');
@@ -572,6 +727,9 @@ export class TaskArtifacts {
     identity(operationId);
     branchName(targetBranch);
     return this.locked(taskId, async (record) => {
+      if (record.graph) {
+        throw new OperationError('invalidExecution');
+      }
       this.managed(record);
       if (record.lifecycle === 'cleaned') {
         throw new OperationError('workspaceArchived');
@@ -669,7 +827,7 @@ export class TaskArtifacts {
       }
       if (
         (await this.head(record.directory)) !== merge.sourceHead ||
-        contentHash(await gitFiles(this.git, record.directory)) !== entry.accepted?.content
+        (await this.nativeContent(record, entry.accepted?.content)) !== entry.accepted?.content
       ) {
         throw new OperationError('artifactChanged');
       }
@@ -735,12 +893,11 @@ export class TaskArtifacts {
     if (!merge.temporary || !(await exists(merge.directory))) {
       return;
     }
-    const captured = await inventory(this.git, merge.directory);
-    const tracked = (await this.git.checked(['ls-files', '-z'], merge.directory)).split('\0');
-    // No implicit deletion of files created by manual conflict resolution, even ignored ones.
+    const head = await this.head(merge.directory);
+    const captured = await this.nativeDelta({ ...record, directory: merge.directory }, head, true);
     if (
       captured.excluded.length ||
-      captured.files.some((f) => !tracked.includes(f.path)) ||
+      captured.files.length ||
       (await this.git.hasChanges(merge.directory))
     ) {
       merge.directoryRetained = true;
@@ -797,8 +954,11 @@ export class TaskArtifacts {
       return this.checkMergeRecord(record, entry);
     });
   }
-  async mergeDirectory(taskId: string, operationId: string) {
+  async mergeDirectory(taskId: string, operationId: string, repositoryPath?: string) {
     return this.locked(taskId, async (record) => {
+      if (record.graph && typeof repositoryPath === 'string') {
+        return graphMergeDirectory(this.graphContext(record), operationId, repositoryPath);
+      }
       const merge = this.entry(taskId).merge;
       if (
         !merge ||
@@ -858,12 +1018,27 @@ export class TaskArtifacts {
     if (snapshot.missingDirectory) {
       return;
     }
-    const tracked = await treeFiles(this.git, snapshot.repository, snapshot.stash ?? snapshot.head);
+    const names = snapshot.delta ? new Set(snapshot.files.map((file) => file.path)) : undefined;
+    if (
+      snapshot.delta &&
+      (await this.ref(
+        snapshot.repository,
+        snapshot.stash ? `${snapshot.stash}^2^{tree}` : `${snapshot.head}^{tree}`,
+      )) !== snapshot.index
+    ) {
+      throw new OperationError('artifactPreservation');
+    }
+    const tracked = await treeFiles(
+      this.git,
+      snapshot.repository,
+      snapshot.stash ?? snapshot.head,
+      names,
+    );
     const untrackedParent = snapshot.stash
       ? await this.ref(snapshot.repository, `${snapshot.stash}^3`)
       : undefined;
     const untracked = untrackedParent
-      ? await treeFiles(this.git, snapshot.repository, untrackedParent)
+      ? await treeFiles(this.git, snapshot.repository, untrackedParent, names)
       : new Map<string, { mode: string; hash: string }>();
     for (const file of snapshot.files) {
       artifactPath('/validation', file.path);
@@ -913,6 +1088,9 @@ export class TaskArtifacts {
   async cleanup(taskId: string, operationId: string, token: string, task?: TaskDraft) {
     identity(operationId);
     return this.locked(taskId, async (record) => {
+      if (record.graph) {
+        return cleanupGraph(this.graphContext(record), operationId, token, task);
+      }
       this.managed(record);
       const entry = this.entry(taskId);
       if (record.lifecycle === 'cleaned' && entry.cleanup && entry.cleanup.stage !== 'cleaned') {
@@ -945,6 +1123,12 @@ export class TaskArtifacts {
         const current = await this.current(record, true);
         this.checkToken(current.token, token);
         if (!current.missing) {
+          if (
+            current.files.reduce((total, file) => total + file.bytes, 0) > 256 * 1024 * 1024 ||
+            current.files.length > 20_000
+          ) {
+            throw new OperationError('artifactUnsafe');
+          }
           // Fail before recording cleanup intent when Git attributes would change user bytes.
           for (const file of current.files) {
             if (file.kind !== 'file') {
@@ -984,6 +1168,12 @@ export class TaskArtifacts {
           head,
           headRef: `refs/dualmind/snapshots/${operationId}/head`,
           files: current.files,
+          ...(!current.missing
+            ? {
+                delta: true,
+                index: (await this.git.checked(['write-tree'], record.directory)).trim(),
+              }
+            : {}),
           excluded: current.excluded,
           ready: false,
           missingDirectory: current.missing,
@@ -1020,7 +1210,17 @@ export class TaskArtifacts {
           }
           let stash = snapshot.stash ?? (await this.savedStash(record.repository, snapshot.id));
           if (!stash) {
-            const current = await inventory(this.git, record.directory);
+            const current = await this.nativeInventory(
+              record,
+              snapshot.head,
+              Boolean(snapshot.delta),
+            );
+            if (
+              snapshot.delta &&
+              (await this.git.checked(['write-tree'], record.directory)).trim() !== snapshot.index
+            ) {
+              throw new OperationError('artifactChanged');
+            }
             if (
               !sameFiles(current.files, snapshot.files) ||
               artifactHash(current.excluded) !== artifactHash(snapshot.excluded)
@@ -1066,8 +1266,14 @@ export class TaskArtifacts {
           }
           await this.verifySaved(snapshot);
           // A new modification from outside the stopped task must not be removed.
-          const remaining = await inventory(this.git, record.directory);
-          const baseline = await treeFiles(this.git, record.repository, snapshot.head);
+          const remaining = await this.nativeInventory(
+            record,
+            snapshot.head,
+            Boolean(snapshot.delta),
+          );
+          const baseline = snapshot.delta
+            ? new Map()
+            : await treeFiles(this.git, record.repository, snapshot.head);
           for (const f of remaining.files) {
             const expected = baseline.get(f.path);
             if (
@@ -1081,6 +1287,9 @@ export class TaskArtifacts {
           }
           if (
             remaining.files.length !== baseline.size ||
+            (snapshot.delta &&
+              (await this.git.checked(['write-tree'], record.directory)).trim() !==
+                (await this.ref(record.repository, `${snapshot.head}^{tree}`))) ||
             artifactHash(remaining.excluded) !== artifactHash(snapshot.excluded)
           ) {
             throw new OperationError('artifactChanged');
@@ -1099,7 +1308,11 @@ export class TaskArtifacts {
       if (registered) {
         if (await exists(record.directory)) {
           await this.directory(record, true);
-          const remaining = await inventory(this.git, record.directory);
+          const remaining = await this.nativeInventory(
+            record,
+            snapshot.head,
+            Boolean(snapshot.delta),
+          );
           if (
             (await this.head(record.directory)) !== snapshot.head ||
             !sameFiles(remaining.files, entry.cleanup.residual ?? []) ||
@@ -1125,6 +1338,7 @@ export class TaskArtifacts {
           entry.cleanup.residual,
           snapshot.excluded,
           entry.cleanup.algorithm!,
+          snapshot.delta ? await treeFiles(this.git, record.repository, snapshot.head) : undefined,
         );
         await rm(record.directory, { recursive: true });
       }
@@ -1149,7 +1363,15 @@ export class TaskArtifacts {
     if (!snapshot) {
       throw new OperationError('artifactStorage');
     }
-    await this.verifySaved(snapshot);
+    if (snapshot.repositories) {
+      await verifyGraphSnapshot(
+        this.git,
+        snapshot,
+        await this.ports.savedDirectory(snapshot.commonDir, snapshot.taskId),
+      );
+    } else {
+      await this.verifySaved(snapshot);
+    }
     return snapshot;
   }
   /** Prepare and restore are separated so preparation retains its existing repository lock. */
@@ -1192,12 +1414,24 @@ export class TaskArtifacts {
       if (entry.restore.complete) {
         return this.inspectRecord(registered);
       }
+      if (snapshot.repositories) {
+        return restoreGraph(this.graphContext(registered, entry), snapshot);
+      }
       if ((await this.head(registered.directory)) !== snapshot.head) {
         throw new OperationError('artifactChanged');
       }
-      const current = await inventory(this.git, registered.directory);
-      if (!sameFiles(current.files, snapshot.files) && snapshot.stash) {
-        const baseline = await treeFiles(this.git, registered.directory, snapshot.head);
+      const current = await this.nativeInventory(
+        registered,
+        snapshot.head,
+        Boolean(snapshot.delta),
+      );
+      const indexMatches =
+        !snapshot.delta ||
+        (await this.git.checked(['write-tree'], registered.directory)).trim() === snapshot.index;
+      if ((!sameFiles(current.files, snapshot.files) || !indexMatches) && snapshot.stash) {
+        const baseline = snapshot.delta
+          ? new Map()
+          : await treeFiles(this.git, registered.directory, snapshot.head);
         if (
           current.files.some((f) => baseline.get(f.path)?.hash !== f.hash) ||
           current.files.length !== baseline.size ||
@@ -1217,8 +1451,18 @@ export class TaskArtifacts {
           await chmod(target, f.mode);
         }
       }
-      const restored = await inventory(this.git, registered.directory);
-      if (!snapshot.missingDirectory && !sameFiles(restored.files, snapshot.files)) {
+      const restored = await this.nativeInventory(
+        registered,
+        snapshot.head,
+        Boolean(snapshot.delta),
+      );
+      if (
+        !snapshot.missingDirectory &&
+        (!sameFiles(restored.files, snapshot.files) ||
+          (snapshot.delta &&
+            (await this.git.checked(['write-tree'], registered.directory)).trim() !==
+              snapshot.index))
+      ) {
         throw new OperationError('artifactRestorePartial');
       }
       entry.restore.complete = true;

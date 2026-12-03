@@ -137,7 +137,7 @@ test('checks Git, trust, saved task, repository, commits, branch and folder cons
   await h.run('add', '.');
   await h.run('commit', '-m', 'initial');
   await h.run('checkout', '--detach');
-  await assert.rejects(h.service.prepare(id), { code: 'detachedHead' });
+  assert.equal((await h.service.branches()).currentBranch, '');
   await h.run('checkout', 'main');
   const absentGit = new TaskWorkspaces(
     h.ports,
@@ -167,7 +167,7 @@ for (const change of ['staged', 'unstaged', 'untracked'] as const) {
   });
 }
 
-test('supports an existing worktree as source and rejects submodules', async (t) => {
+test('supports an existing worktree as source and reports a missing gitlink object', async (t) => {
   const h = await harness(t);
   const id = await h.task();
   const linked = join(h.root, 'linked');
@@ -179,7 +179,7 @@ test('supports an existing worktree as source and rejects submodules', async (t)
   // A real gitlink exercises detection without cloning or network access.
   await h.run('update-index', '--add', '--cacheinfo', '160000', prepared.baseCommit, 'sub');
   await h.run('commit', '-m', 'gitlink');
-  await assert.rejects(h.service.prepare(await h.task()), { code: 'submodulesUnsupported' });
+  await assert.rejects(h.service.prepare(await h.task()), { code: 'submoduleObjectMissing' });
 });
 
 test('rejects unregistered collisions and recovers only matching interrupted preparations', async (t) => {
@@ -329,7 +329,7 @@ test('detects gitlinks at the end of a large index or target tree', async (t) =>
   await h.run('switch', '-c', 'with-gitlink');
   await h.run('update-index', '--add', '--cacheinfo', `160000,${head},zz-last`);
   assert.ok((await h.run('ls-files', '--stage', '-z')).indexOf('160000 ') > limit);
-  await assert.rejects(workspaces.branches(), { code: 'submodulesUnsupported' });
+  assert.equal((await workspaces.branches()).dirty, true);
   await h.run('commit', '-m', 'gitlink');
   assert.ok((await h.run('ls-tree', '-r', '-z', 'HEAD')).indexOf('160000 ') > limit);
   await h.run('switch', 'main');
@@ -337,11 +337,16 @@ test('detects gitlinks at the end of a large index or target tree', async (t) =>
     { mode: 'managed', baseBranch: 'with-gitlink' },
     { mode: 'branch', branch: 'with-gitlink' },
   ] as const) {
-    await assert.rejects(workspaces.prepare(await h.task(), strategy), {
-      code: 'submodulesUnsupported',
+    await assert.rejects(workspaces.prepare(await h.task(), strategy), (error: unknown) => {
+      assert.equal(
+        (error as { code: string }).code,
+        strategy.mode === 'managed' ? 'submoduleObjectMissing' : 'submoduleLayoutChanged',
+        JSON.stringify(toAppError(error)),
+      );
+      return true;
     });
   }
-  assert.equal(h.f.workspace.values.has(taskGitStorageKey), false);
+  assert.equal(workspaces.preparedTaskIds().length, 1);
 });
 
 test('large porcelain status preserves the direct and managed workspace policies', async (t) => {
@@ -562,6 +567,7 @@ test('direct current mode stays in the source, freezes each run and requires cle
   const h = await harness(t);
   const id = await h.task();
   assert.deepEqual(await h.service.branches(), {
+    headCommit: (await h.run('rev-parse', 'HEAD')).trim(),
     currentBranch: 'main',
     branches: ['main'],
     dirty: false,
@@ -616,7 +622,7 @@ test('specified local branches switch safely; readonly access never switches bac
   assert.equal((await h.run('symbolic-ref', '--short', 'HEAD')).trim(), 'feature/test');
 });
 
-test('direct mode rejects dirty files, missing or occupied targets, ignored collisions and target submodules', async (t) => {
+test('direct mode rejects dirty files, occupied branches, collisions and changed submodule layouts', async (t) => {
   const h = await harness(t);
   await writeFile(join(h.repo, 'untracked'), 'keep');
   await assert.rejects(h.service.prepare(await h.task(), { mode: 'current' }), {
@@ -652,7 +658,7 @@ test('direct mode rejects dirty files, missing or occupied targets, ignored coll
   await h.run('switch', 'main');
   await assert.rejects(
     h.service.prepare(await h.task(), { mode: 'branch', branch: 'submodule-target' }),
-    { code: 'submodulesUnsupported' },
+    { code: 'submoduleLayoutChanged' },
   );
   assert.equal((await h.run('symbolic-ref', '--short', 'HEAD')).trim(), 'main');
 });

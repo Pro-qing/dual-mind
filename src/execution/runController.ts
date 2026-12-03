@@ -177,8 +177,36 @@ export async function request(
         state: this.snapshot(),
         artifact: await this.workspaces.artifacts.inspect(action.taskId),
       };
+    case 'git.artifactFiles':
+      return {
+        state: this.snapshot(),
+        artifactFiles: await this.workspaces.artifacts.artifactFiles(
+          action.taskId,
+          action.path,
+          action.offset,
+          action.token,
+        ),
+      };
     case 'git.saved':
       return { state: this.snapshot(), savedArtifacts: await this.workspaces.artifacts.saved() };
+    case 'git.graph.preview':
+    case 'git.graph.publish':
+    case 'git.graph.abort': {
+      const artifact = await this.gitJob(action.taskId, () =>
+        this.workspaces.artifacts.graphMergeAction(
+          action.taskId,
+          action.operationId,
+          action.kind === 'git.graph.preview'
+            ? 'preview'
+            : action.kind === 'git.graph.publish'
+              ? 'publish'
+              : 'abort',
+          'token' in action ? action.token : undefined,
+          'targets' in action ? action.targets : undefined,
+        ),
+      );
+      return { state: this.snapshot(), artifact };
+    }
     case 'git.commit':
     case 'git.merge':
     case 'git.cleanup':
@@ -425,6 +453,8 @@ export async function start(this: ExecutionRuntime, taskId: string, continuation
     if (previous?.git && (previous.git.strategy?.mode ?? 'managed') === 'managed') {
       previous.git.headCommit =
         this.workspaces.artifacts.committedHead(taskId) ?? previous.git.headCommit;
+      previous.git.repositoryHeads =
+        this.workspaces.artifacts.committedRepositories(taskId) ?? previous.git.repositoryHeads;
     }
     const messages = continuation ? await this.records.pending(taskId) : [];
     if (continuation) {
@@ -1100,7 +1130,9 @@ User requirements:\n${a.input.task.requirements}\nScope work to this task and ne
               diff: (await this.preview(a.summary.id)).slice(0, 12000),
               diffMayBeTruncated: true,
               status: await a.reader.status(),
-              files: await a.reader.listFiles(),
+              files: a.reader.filePage
+                ? await a.reader.filePage(0, 100)
+                : await a.reader.listFiles(),
               commands: [...a.evidence.values()].filter(
                 (c) => c.planVersion === a.summary.plan!.version,
               ),

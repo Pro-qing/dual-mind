@@ -424,6 +424,14 @@ export const errorMessages = {
     'Repositories with submodules are not supported for this operation.',
     '该操作暂不支持包含子模块的仓库。',
   ],
+  submoduleObjectMissing: [
+    'A recorded submodule commit is unavailable. Open the details for its path and commit.',
+    '缺少子模块记录的提交。请查看详情中的路径和提交。',
+  ],
+  submoduleLayoutChanged: [
+    'Use a dedicated task workspace for a branch with a different submodule layout.',
+    '目标分支的子模块布局有变化，请使用专用任务工作区。',
+  ],
   dirtyRepository: [
     'The workspace has uncommitted changes. Handle them before starting.',
     '工作区存在未提交的修改，请先处理这些修改，再开始执行。',

@@ -241,7 +241,9 @@ export function TaskForm({
                   >
                     <option value="">
                       {tr('baseCurrent')}
-                      {repository?.currentBranch ? ` · ${repository.currentBranch}` : ''}
+                      {repository
+                        ? ` · ${repository.currentBranch || `${tr('gitDetached')} ${repository.headCommit?.slice(0, 12) ?? ''}`}`
+                        : ''}
                     </option>
                     {input.git?.mode === 'managed' &&
                       input.git.baseBranch &&
@@ -296,7 +298,7 @@ export function TaskForm({
                 </button>
                 {repository && (
                   <p className="hint">
-                    {tr('gitCurrentBranch')}: {repository.currentBranch}
+                    {tr('gitCurrentBranch')}: {repository.currentBranch || tr('gitDetached')}
                   </p>
                 )}
                 {branchError && <ErrorNotice error={branchError} locale={snapshot.locale} />}
