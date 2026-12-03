@@ -1056,6 +1056,20 @@ async function validateInterface() {
   await f.getByRole('status').filter({ hasText: 'Completed — acceptance passed' }).waitFor();
   assert.equal(workerTurns, 6);
   assert.equal(reviewTurns, 3);
+  const turnHeadings = () =>
+    f.locator('.chat-messages [data-request-id^="initial:"] .request-role-heading');
+  await turnHeadings().filter({ hasText: 'Reviewer · Round 2' }).waitFor();
+  const turns = await turnHeadings().locator('strong').allTextContents();
+  assert.deepEqual(
+    turns.filter((title) => /^(Worker|Reviewer)/.test(title)),
+    [
+      'Reviewer · Planning',
+      'Worker · Round 1',
+      'Reviewer · Round 1',
+      'Worker · Round 2',
+      'Reviewer · Round 2',
+    ],
+  );
   const initialEditorRequests = inferenceRequests.filter((request) =>
     JSON.stringify(request.body).includes('Editor context sample [redacted]'),
   );
@@ -1161,6 +1175,24 @@ async function validateInterface() {
 
   await language(f, 'en');
   await screenshot(page, f, 'en-execution-complete');
+  await click(f, 'Minimize evidence panel');
+  await sidebarWidth(page, 240);
+  const finalTurn = turnHeadings().filter({ hasText: 'Reviewer · Round 2' });
+  await finalTurn.scrollIntoViewIfNeeded();
+  await finalTurn.focus();
+  await finalTurn.press('Enter');
+  assert.equal(await finalTurn.getAttribute('aria-expanded'), 'false');
+  await finalTurn.press('Enter');
+  assert.equal(await finalTurn.getAttribute('aria-expanded'), 'true');
+  await screenshot(page, f, 'en-conversation-turns-240');
+  await language(f, 'zh-CN');
+  await turnHeadings()
+    .filter({ hasText: /Reviewer.*轮.*2/ })
+    .scrollIntoViewIfNeeded();
+  await screenshot(page, f, 'zh-conversation-turns-240');
+  await language(f, 'en');
+  await sidebarWidth(page, 1200);
+  await click(f, 'Restore evidence panel');
   if (process.env.DUAL_MIND_UI_REVIEW_ONLY === '1') {
     await verifyReviewScenes({
       page,

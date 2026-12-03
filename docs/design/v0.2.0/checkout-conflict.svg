@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="title desc">
+  <title id="title">DualMind · 检出目录和自定义分支名冲突</title>
+  <desc id="desc">直接执行的任务显示占用检出目录的任务和重试入口。另一张表单显示自定义分支名已存在时的修改入口。</desc>
+  <style>
+    text { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 14px; fill: #e6ebf2; }
+    .heading { font-size: 32px; font-weight: 700; }
+    .panel-title { font-size: 18px; font-weight: 700; }
+    .label { font-weight: 600; }
+    .small { font-size: 12px; }
+    .mono { font-family: 'DejaVu Sans Mono', monospace; font-size: 13px; }
+    .muted { fill: #aebaca; }
+    .warning { fill: #f1cc88; }
+    .link { fill: #9ad0ff; }
+    .button-label { fill: #fff; font-weight: 600; }
+    .panel { fill: #1c222a; stroke: #3a4656; }
+    .control { fill: #161b22; stroke: #445264; }
+    .primary { fill: #1c63a6; stroke: #6298c8; }
+    .line { stroke: #3a4656; }
+    .icon { fill: none; stroke: #b9c7d8; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <rect width="1440" height="900" fill="#131820"/>
+  <text x="176" y="88" class="heading">处理检出目录和分支冲突</text>
+  <text x="176" y="120" class="muted">保留任务内容，在释放目录或调整分支后继续</text>
+
+  <g id="checkout-occupied">
+    <rect x="176" y="158" width="496" height="617" rx="10" class="panel"/>
+    <text x="200" y="185" class="small label">DUALMIND</text>
+    <path d="M176 201H672" class="line"/>
+    <path d="m206 217-5 5 5 5m-5-5h12" class="icon"/>
+    <text x="220" y="227" class="small muted">任务</text>
+    <text x="200" y="264" class="panel-title">更新快速入门</text>
+    <text x="200" y="292" class="muted">待执行</text>
+    <path d="M200 314H648" class="line"/>
+    <text x="200" y="344" class="label">开发分支</text>
+    <text x="200" y="373" class="mono">docs/quickstart</text>
+    <text x="648" y="373" class="small muted" text-anchor="end">指定本地分支</text>
+
+    <rect x="200" y="399" width="448" height="185" rx="7" fill="#322b21" stroke="#8e7043"/>
+    <path d="M219 432l8-14 8 14zM227 423v4m0 2v1" fill="none" stroke="#ecc378" stroke-width="1.4" stroke-linejoin="round"/>
+    <text x="246" y="431" class="label warning">检出目录已被任务占用</text>
+    <text x="218" y="466" class="mono">/work/atlas</text>
+    <text x="218" y="498" class="muted">占用任务</text>
+    <text x="294" y="498">整理错误提示</text>
+    <text x="629" y="498" class="small warning" text-anchor="end">已暂停</text>
+    <path d="M218 519H630" stroke="#675941"/>
+    <text x="218" y="553" class="link">查看占用任务 ↗</text>
+
+    <text x="200" y="620" class="muted">目录释放后重试，或改用独立工作目录。</text>
+    <rect x="200" y="647" width="98" height="35" rx="5" class="primary"/>
+    <text x="249" y="670" class="button-label" text-anchor="middle">重试开始</text>
+    <rect x="308" y="647" width="111" height="35" rx="5" class="control"/>
+    <text x="363.5" y="670" text-anchor="middle">修改开发分支</text>
+  </g>
+
+  <g id="name-already-exists">
+    <rect x="716" y="158" width="548" height="481" rx="10" class="panel"/>
+    <text x="740" y="190" class="panel-title">修改开发分支</text>
+    <path d="M1231 179l10 10m0-10-10 10" class="icon"/>
+    <path d="M716 209H1264" class="line"/>
+    <text x="740" y="239" class="label">开发分支</text>
+    <rect x="740" y="253" width="500" height="38" rx="5" class="control"/>
+    <text x="753" y="278">自定义新分支</text>
+    <path d="m1216 269 5 5 5-5" class="icon"/>
+    <text x="740" y="320" class="label">分支名 *</text>
+    <rect x="739" y="332" width="502" height="40" rx="5" fill="#161b22" stroke="#f0ba73" stroke-width="2"/>
+    <text x="753" y="358" class="mono">docs/quickstart</text>
+    <text x="740" y="402" class="warning">此分支名已存在。输入另一个名称，或选择已有分支。</text>
+    <text x="740" y="432" class="link">改为指定本地分支</text>
+    <text x="740" y="477" class="label">基点</text>
+    <rect x="740" y="490" width="500" height="38" rx="5" class="control"/>
+    <text x="753" y="514" class="mono">docs/quickstart · 83eb2c1</text>
+    <path d="m1216 506 5 5 5-5" class="icon"/>
+
+    <path d="M716 569H1264" class="line"/>
+    <rect x="1067" y="584" width="72" height="36" rx="5" class="control"/>
+    <text x="1103" y="607" text-anchor="middle">取消</text>
+    <rect x="1148" y="584" width="92" height="36" rx="5" fill="#263344"/>
+    <text x="1194" y="607" class="muted" text-anchor="middle">保存</text>
+  </g>
+</svg>

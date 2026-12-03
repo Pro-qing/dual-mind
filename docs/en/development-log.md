@@ -2,6 +2,14 @@
 
 [简体中文](../zh/development-log.md) · [Development guide](./development.md)
 
+## 2026-12-03 — v0.2.0 branches, parallel tasks and conversation turns
+
+- In-place starts retain the current branch, index and submodule progress. Independent checkouts support custom branch names and pinned local commits. Artifacts distinguish changes present at start from changes made during the run.
+- Task and run IDs scope execution state. Cross-window claims cover physical checkout paths and Git refs. Chat and evidence fold by turn, and recovery restores the saved turn ID.
+- Reviewed branch selection, concurrency and folding in the usage, lifecycle, protocol, architecture, recovery and roadmap guides. Updated both languages and recorded SVG/PNG scenes 43–46. [Designs](../design/v0.2.0/README.md) · [Usage](./usage.md)
+- `npm run check` passed on Node.js 24.22.3 and Git 2.25.1 with 22 environment tests, 7 bundled-tool tests and 382 local tests. Two Windows cases were skipped. Two separate processes verified nested checkout and target ref conflicts and retry after release.
+- VS Code 1.141.0 passed all three extension host tests. `npm run test:ui` captured 132 screenshots, passed 18 native sidebar checks and exercised turn folds and keyboard controls in narrow English and Chinese layouts. The temporary VSIX passed checksum, bundled-tool and isolated installation checks. Its manifest version is 0.1.8.
+
 ## 2026-12-01 — Local 0.0.10 preparation
 
 - Set the extension manifest and both lockfile fields to 0.0.10. Check current source labels, release indexes, installation, packaging and changelogs in both languages. [Version notes](./release-notes-0.0.10.md)

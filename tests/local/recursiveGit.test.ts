@@ -194,6 +194,13 @@ test('commits and previews deepest first, then updates every chosen target on co
   );
   assert.notEqual(preview.steps[0].result, committed.repositories?.at(-1)?.head);
   assert.equal((await h.run('rev-parse', 'integrate')).trim(), targets[0].head);
+  const owner = h.service.claim(await h.task(), 'Running on the integration branch', randomUUID());
+  await owner.extend([{ commonDir: record.commonDir, ref: 'refs/heads/integrate' }]);
+  await assert.rejects(artifacts.graphMergeAction(id, merge, 'publish', preview.token), {
+    code: 'workspaceOccupied',
+  });
+  assert.equal((await h.run('rev-parse', 'integrate')).trim(), targets[0].head);
+  await owner.release();
   const published = await artifacts.graphMergeAction(id, merge, 'publish', preview.token);
   assert.equal(published.repositoryMerge?.state, 'integrated');
   const rootPin = await h.run('rev-parse', 'integrate:libs/middle');
@@ -439,4 +446,51 @@ test('pages artifact changes by repository and rejects a stale page token', asyn
   await assert.rejects(artifacts.artifactFiles(id, leafPath, 200, preview.token), {
     code: 'artifactChanged',
   });
+});
+
+test('in-place nested repositories preserve current child work and share checkout claims between windows', async (t) => {
+  const h = await nested(t);
+  const child = join(h.repo, leafPath);
+  const leafGit = (...args: string[]) => h.git.checked(args, child);
+  await writeFile(join(child, 'leaf.txt'), 'a local commit\n');
+  await leafGit('add', '--', 'leaf.txt');
+  await leafGit('commit', '-m', 'advance child');
+  const childHead = (await leafGit('rev-parse', 'HEAD')).trim();
+  await writeFile(join(child, 'leaf.txt'), 'staged child\n');
+  await leafGit('add', '--', 'leaf.txt');
+  await writeFile(join(child, 'leaf.txt'), 'unstaged child\n');
+  const childIndex = await leafGit('show', ':leaf.txt');
+  const childStorage = join(h.root, 'child-storage');
+  await mkdir(childStorage);
+  const claimsRoot = () => join(h.root, 'shared-claims');
+  const parent = new TaskWorkspaces({ ...h.ports, claimsRoot }, h.git);
+  const childWindow = new TaskWorkspaces(
+    { ...h.ports, claimsRoot, folders: () => [child], storageRoot: () => childStorage },
+    h.git,
+  );
+  const parentTask = await h.task();
+  const childTask = await h.task();
+  const runId = randomUUID();
+  const claim = parent.claim(parentTask, 'Task with nested repositories', runId);
+  const binding = await parent.prepare(
+    parentTask,
+    { mode: 'current' },
+    undefined,
+    undefined,
+    undefined,
+    claim,
+  );
+  assert.equal(binding.repositoryHeads?.[leafPath], childHead);
+  assert.equal(await leafGit('show', ':leaf.txt'), childIndex);
+  assert.equal(await readFile(join(child, 'leaf.txt'), 'utf8'), 'unstaged child\n');
+  assert.equal(binding.startingChanges?.[leafPath][0][0], 'leaf.txt');
+  await claim.release(true);
+  await assert.rejects(childWindow.prepare(childTask, { mode: 'current' }), {
+    code: 'workspaceOccupied',
+  });
+  const resumed = parent.claim(parentTask, 'Task with nested repositories', runId);
+  await parent.claimBinding(resumed, binding);
+  await parent.binding(parentTask, binding);
+  await resumed.release();
+  assert.equal((await childWindow.prepare(childTask, { mode: 'current' })).baseCommit, childHead);
 });

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { formatError, toAppError } from '../../src/shared/errors';
-import { terminalStatuses, type RunSummary } from '../../src/shared/execution';
+import type { RunSummary } from '../../src/shared/execution';
 import type { MessageKey } from '../../src/shared/i18n';
 import { useUI } from './context';
 import { ErrorNotice } from './ErrorNotice';
@@ -95,7 +95,7 @@ function ToolPauseFeedback({ run }: { run: RunSummary }) {
   );
 }
 export function RecoveryNotice({ taskId }: { taskId: string }) {
-  const { execution, snapshot, tr } = useUI();
+  const { execution, snapshot, tr, openTask } = useUI();
   const run = execution.runs.find((item) => item.taskId === taskId);
   if (!run || (!run.toolPause && !['failed', 'interrupted', 'recovering'].includes(run.status))) {
     return null;
@@ -104,11 +104,14 @@ export function RecoveryNotice({ taskId }: { taskId: string }) {
   const restoring = run.status === 'recovering';
   const fault = run.fault || (run.error ? toAppError(run.error, 'legacyExecution') : undefined);
   const blocked = recovery?.blocked;
+  const ownerId = [blocked, fault].find((error) => error?.code === 'workspaceOccupied')?.params
+    ?.ownerTaskId;
+  const owner =
+    typeof ownerId === 'string' &&
+    ownerId !== taskId &&
+    snapshot.tasks.find((task) => task.id === ownerId);
   const processBlocked = [fault?.code, blocked?.code].some(
     (code) => code === 'recoveryProcessUnknown' || code === 'shutdownUnconfirmed',
-  );
-  const other = execution.runs.some(
-    (item) => item.id !== run.id && !terminalStatuses.includes(item.status),
   );
   const operation = recovery?.operation;
   const operationKey =
@@ -156,6 +159,11 @@ export function RecoveryNotice({ taskId }: { taskId: string }) {
               formatError(snapshot.locale, blocked) !== formatError(snapshot.locale, fault)) && (
               <ErrorNotice error={blocked} locale={snapshot.locale} />
             )}
+          {owner && (
+            <button className="text-button" onClick={() => openTask(owner.id)}>
+              {tr('gitOpenOccupyingTask')}
+            </button>
+          )}
           <p>
             {tr(
               recovery?.available
@@ -169,7 +177,6 @@ export function RecoveryNotice({ taskId }: { taskId: string }) {
           {recovery && !recovery.available && !blocked && (
             <p className="hint">{tr('recoveryLegacy')}</p>
           )}
-          {other && <p className="hint">{tr('otherTaskActive')}</p>}
           {run.toolPause && <ToolPauseFeedback key={run.id} run={run} />}
         </>
       )}

@@ -240,10 +240,7 @@ export const errorMessages = {
     '执行历史超过 64 MiB，请缩小任务范围后重新开始。',
   ],
   executionStopped: ['Execution stopped.', '执行已停止。'],
-  singleExecution: [
-    'Only one task can execute in this workspace, including paused tasks.',
-    '同一工作区只能执行一个任务，包括已暂停的任务；请先停止当前任务。',
-  ],
+  singleExecution: ['This task already has an active execution.', '此任务已有一次活动运行。'],
   checksRequiredError: [
     'Configure at least one check command before starting.',
     '开始前请至少配置一条检查命令。',
@@ -439,6 +436,10 @@ export const errorMessages = {
   workspaceConflict: [
     'The task workspace or branch conflicts with existing state. Inspect the original details.',
     '任务目录或分支与现有状态冲突，请查看原始详情。',
+  ],
+  workspaceOccupied: [
+    '{resource} is in use by {task}. Retry after that task releases it.',
+    '{resource} 正由任务「{task}」占用。该任务释放后可重试。',
   ],
   workspaceChanged: [
     'The task workspace or branch changed. Inspect it before continuing.',

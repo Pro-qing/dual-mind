@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="title desc">
+  <title id="title">DualMind · 按轮次查看对话 / Conversation turns</title>
+  <desc id="desc">同一需求下，Reviewer 规划和第一轮驳回分别折叠。返工后出现新的 Worker 与 Reviewer 折叠。右栏示例宽度为 240 像素。</desc>
+  <style>
+    text { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 15px; fill: #e6ebf2; }
+    .title { font-size: 30px; font-weight: 700; }
+    .heading { font-size: 19px; font-weight: 700; }
+    .muted { fill: #b1bfce; }
+    .reviewer { fill: #e1b5f6; }
+    .worker { fill: #a2d8fd; }
+    .fail { fill: #ffb6a8; }
+    .pass { fill: #a2ddb3; }
+    .panel { fill: #1c222a; stroke: #3a4656; }
+    .field { fill: #161b22; stroke: #445264; }
+    .fold { fill: #242d38; stroke: #455363; }
+    .arrow { fill: none; stroke: #c5cfda; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <rect width="1440" height="900" fill="#131820"/>
+  <text x="72" y="86" class="title">一次需求内的多轮对话</text>
+  <text x="72" y="119" class="muted">Conversation turns within a request</text>
+  <g>
+    <rect x="72" y="155" width="942" height="661" rx="11" class="panel"/>
+    <text x="97" y="197" class="heading">更新安装指南</text>
+    <text x="97" y="226" class="muted">对话</text>
+    <rect x="97" y="248" width="892" height="487" rx="8" class="field"/>
+    <path d="m118 276 5 5 5-5" class="arrow"/>
+    <text x="143" y="284" class="heading">补充 Linux 的本地安装步骤，并核对文档链接</text>
+    <rect x="119" y="303" width="847" height="40" rx="4" class="fold"/>
+    <path d="m136 317 5 6-5 6" class="arrow"/>
+    <text x="156" y="329" class="reviewer">Reviewer · 规划</text>
+    <rect x="119" y="351" width="847" height="40" rx="4" class="fold"/>
+    <path d="m136 365 5 6-5 6" class="arrow"/>
+    <text x="156" y="377" class="worker">Worker · 第 1 轮</text>
+    <rect x="119" y="399" width="847" height="40" rx="4" class="fold"/>
+    <path d="m136 413 5 6-5 6" class="arrow"/>
+    <text x="156" y="425">系统 · 检查</text>
+    <rect x="119" y="447" width="847" height="99" rx="4" class="fold"/>
+    <path d="m134 466 5 5 5-5" class="arrow"/>
+    <text x="156" y="474" class="reviewer">Reviewer · 第 1 轮</text>
+    <text x="374" y="474" class="fail">要求修订</text>
+    <text x="156" y="510">修复安装页面中的链接，再提交检查结果。</text>
+    <text x="853" y="510" class="worker">查看证据</text>
+    <rect x="119" y="554" width="847" height="40" rx="4" class="fold"/>
+    <path d="m136 568 5 6-5 6" class="arrow"/>
+    <text x="156" y="580" class="worker">Worker · 第 2 轮</text>
+    <rect x="119" y="602" width="847" height="40" rx="4" class="fold"/>
+    <path d="m136 616 5 6-5 6" class="arrow"/>
+    <text x="156" y="628">系统 · 检查</text>
+    <rect x="119" y="650" width="847" height="60" rx="4" class="fold"/>
+    <path d="m136 676 5 6-5 6" class="arrow"/>
+    <text x="156" y="688" class="reviewer">Reviewer · 第 2 轮</text>
+    <text x="374" y="688" class="pass">验收通过</text>
+    <rect x="97" y="754" width="892" height="40" rx="5" class="field"/>
+    <text x="117" y="779" class="muted">输入消息</text>
+  </g>
+  <g>
+    <text x="1091" y="192" class="heading">240px 侧栏</text>
+    <rect x="1090" y="215" width="242" height="584" rx="8" class="panel"/>
+    <text x="1108" y="250" class="heading">更新安装指南</text>
+    <text x="1108" y="284">补充 Linux 的本地安装步骤</text>
+    <text x="1108" y="308">并核对文档链接</text>
+    <rect x="1106" y="329" width="210" height="42" rx="4" class="fold"/>
+    <text x="1120" y="355" class="reviewer">›  Reviewer · 规划</text>
+    <rect x="1106" y="379" width="210" height="42" rx="4" class="fold"/>
+    <text x="1120" y="405" class="worker">›  Worker · 第 1 轮</text>
+    <rect x="1106" y="429" width="210" height="42" rx="4" class="fold"/>
+    <text x="1120" y="455">›  系统 · 检查</text>
+    <rect x="1106" y="479" width="210" height="67" rx="4" class="fold"/>
+    <text x="1120" y="505" class="reviewer">›  Reviewer · 第 1 轮</text>
+    <text x="1135" y="529" class="fail">要求修订</text>
+    <rect x="1106" y="554" width="210" height="42" rx="4" class="fold"/>
+    <text x="1120" y="580" class="worker">›  Worker · 第 2 轮</text>
+    <rect x="1106" y="604" width="210" height="42" rx="4" class="fold"/>
+    <text x="1120" y="630">›  系统 · 检查</text>
+    <rect x="1106" y="654" width="210" height="61" rx="4" class="fold"/>
+    <text x="1120" y="680" class="reviewer">›  Reviewer · 第 2 轮</text>
+    <text x="1135" y="703" class="pass">验收通过</text>
+    <rect x="1106" y="740" width="210" height="40" rx="4" class="field"/>
+    <text x="1120" y="766" class="muted">输入消息</text>
+  </g>
+</svg>

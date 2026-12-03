@@ -8,7 +8,7 @@ The work-preservation approach was informed by The Pair 3.0.4 at local commit `d
 
 ## Worktrees and task completion
 
-`managed` uses an explicit local branch or the current HEAD as the base. DualMind saves recursive checkouts in extension workspace storage. Direct modes edit the open project and require clean, initialized repositories that match their gitlinks.
+A dedicated or custom branch can use the current HEAD, a local branch or a specific local commit as its base. Recursive checkouts use extension workspace storage. In-place execution carries existing changes forward. Artifacts distinguish existing changes from files added, updated or restored during the task. Switching to another branch requires a clean checkout and confirmation.
 
 Reviewer approval finishes execution and records acceptance for the workspace content. The results panel groups file changes and gitlinks by repository. A change to any participating repository invalidates its acceptance. Commit checks the reviewed content and records each repository's original and resulting HEAD. Recursive commits run from the deepest repository upward. Each parent records the resulting commits of its children. Retrying the same operation resumes from the saved steps.
 

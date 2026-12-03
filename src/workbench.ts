@@ -2,6 +2,7 @@ import { BundledTools } from './execution/bundledTools';
 import { OperationError, errorText } from './shared/errors';
 import * as vscode from 'vscode';
 import { randomUUID, randomBytes } from 'node:crypto';
+import { join } from 'node:path';
 import { LocalStore, StoreError, parseAction } from './core/store';
 import { ModelQueries } from './core/modelQueries';
 import { TaskWorkspaces } from './git/taskWorkspaces';
@@ -84,6 +85,10 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
     });
     this.taskWorkspaces = new TaskWorkspaces({
       state: context.workspaceState,
+      claimsRoot: () =>
+        context.globalStorageUri.scheme === 'file'
+          ? join(context.globalStorageUri.fsPath, 'resource-claims')
+          : undefined,
       trusted: () => vscode.workspace.isTrusted,
       folders: () =>
         (vscode.workspace.workspaceFolders || []).map((folder) =>
@@ -438,9 +443,9 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
           return;
         }
         if (action.kind === 'editor.diff.files') {
-          this.assertDiffReady();
+          this.assertDiffReady(action.taskId);
           const taskFileChanges = await this.taskWorkspaces.artifacts.fileChanges(action.taskId);
-          this.assertDiffReady();
+          this.assertDiffReady(action.taskId);
           await post({
             type: 'execution.result',
             requestId: message.requestId,
@@ -449,7 +454,7 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
           return;
         }
         if (action.kind === 'editor.diff') {
-          this.assertDiffReady();
+          this.assertDiffReady(action.taskId);
           const diff = await this.taskWorkspaces.artifacts.fileDiff(
             action.taskId,
             action.path,
@@ -458,7 +463,7 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
           if (!source.active) {
             return;
           }
-          this.assertDiffReady();
+          this.assertDiffReady(action.taskId);
           const label = t(resolveLocale(getLanguage(), vscode.env.language), 'editorTaskDiffs');
           await this.editorDiffs.open(action.taskId, diff, `${diff.file.path} · ${label}`);
         } else if (action.kind === 'git.openMerge') {
@@ -612,11 +617,12 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
       });
     }
   }
-  private assertDiffReady(): void {
+  private assertDiffReady(taskId: string): void {
     const state = this.execution.snapshot();
     if (
-      state.gitOperationTaskId ||
-      state.runs.some((run) => !terminalStatuses.includes(run.status))
+      state.gitOperationTaskIds.includes(taskId) ||
+      state.startingTaskIds.includes(taskId) ||
+      state.runs.some((run) => run.taskId === taskId && !terminalStatuses.includes(run.status))
     ) {
       throw new OperationError('artifactBusy');
     }

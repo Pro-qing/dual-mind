@@ -5,7 +5,7 @@ import { ErrorNotice } from './ErrorNotice';
 import type { ReactNode } from 'react';
 import { TaskChat } from './TaskChat';
 import { EditorAttachment } from './EditorAttachment';
-import { ExecutionControls } from './Execution';
+import { ExecutionControls, statusKey } from './Execution';
 import { terminalStatuses } from '../../src/shared/execution';
 import { useEffect, useRef, useState } from 'react';
 import type {
@@ -56,6 +56,10 @@ export function TaskForm({
   const [branchError, setBranchError] = useState<AppError>();
   const [saveError, setSaveError] = useState<AppError>();
   const [loadingBranches, setLoadingBranches] = useState(false);
+  const managed = input.git?.mode === 'managed' ? input.git : undefined;
+  const [commitBase, setCommitBase] = useState(Boolean(managed?.baseCommit));
+  const [commitHash, setCommitHash] = useState(managed?.baseCommit ?? '');
+  const customBranch = managed?.branchName !== undefined;
   const strategyLocked = Boolean(
     task &&
     (snapshot.preparedTaskIds?.includes(task.id) ||
@@ -74,10 +78,8 @@ export function TaskForm({
     }
   };
   useEffect(() => {
-    if (input.git?.mode === 'branch' || (input.git?.mode ?? 'managed') === 'managed') {
-      void refreshBranches();
-    }
-  }, [input.git?.mode]);
+    void refreshBranches();
+  }, []);
   const builtIn = snapshot.roles.filter((role) => role.builtIn),
     custom = snapshot.roles.filter((role) => !role.builtIn);
   const incomplete = [input.worker, input.reviewer].some(
@@ -114,7 +116,16 @@ export function TaskForm({
         onSaved(result.createdTaskId);
         return;
       }
-      const next = await run({ kind: 'task.save', id: task?.id, input });
+      let value = input;
+      if (managed && commitBase && !strategyLocked) {
+        const baseCommit = (await execute({ kind: 'git.base.resolve', hash: commitHash.trim() }))
+          .baseCommit;
+        if (!baseCommit) {
+          throw new OperationError('invalidMessage');
+        }
+        value = { ...input, git: { mode: 'managed', branchName: managed.branchName, baseCommit } };
+      }
+      const next = await run({ kind: 'task.save', id: task?.id, input: value });
       const id = next.savedTaskId || task?.id || next.selectedTaskId;
       if (!id) {
         throw new OperationError('notFound');
@@ -153,7 +164,12 @@ export function TaskForm({
             type="submit"
             form="task-form"
             disabled={
-              pending || saving || capturing || (input.git?.mode === 'branch' && !input.git.branch)
+              pending ||
+              saving ||
+              capturing ||
+              (input.git?.mode === 'branch' && !input.git.branch) ||
+              (customBranch && !managed?.branchName?.trim()) ||
+              (managed && commitBase && !commitHash.trim())
             }
           >
             {tr(uncertain ? 'artifactRetry' : task ? 'saveTask' : 'createTask')}
@@ -212,32 +228,64 @@ export function TaskForm({
             <label>
               {tr('gitStrategy')}
               <select
-                value={input.git?.mode ?? 'managed'}
+                value={customBranch ? 'custom' : (input.git?.mode ?? 'managed')}
                 onChange={(event) => {
-                  const mode = event.target.value as GitStrategy['mode'];
-                  setInput({ ...input, git: mode === 'branch' ? { mode, branch: '' } : { mode } });
+                  const mode = event.target.value as GitStrategy['mode'] | 'custom';
+                  const git: GitStrategy =
+                    mode === 'custom' || mode === 'managed'
+                      ? {
+                          ...managed,
+                          ...(input.git?.mode === 'branch' && input.git.branch
+                            ? { baseBranch: input.git.branch }
+                            : {}),
+                          mode: 'managed',
+                          branchName: mode === 'custom' ? '' : undefined,
+                        }
+                      : mode === 'branch'
+                        ? { mode, branch: '' }
+                        : { mode };
+                  if (!managed) {
+                    setCommitBase(false);
+                  }
+                  setInput({ ...input, git });
                 }}
               >
                 <option value="managed">{tr('gitManaged')}</option>
                 <option value="current">{tr('gitCurrent')}</option>
                 <option value="branch">{tr('gitBranch')}</option>
+                {!derived && <option value="custom">{tr('gitCustom')}</option>}
               </select>
             </label>
-            {(input.git?.mode ?? 'managed') === 'managed' && (
+            {managed && (
               <>
+                {customBranch && (
+                  <label>
+                    {tr('gitCustomName')}
+                    <input
+                      maxLength={1000}
+                      value={managed.branchName}
+                      onChange={(event) =>
+                        setInput({ ...input, git: { ...managed, branchName: event.target.value } })
+                      }
+                    />
+                  </label>
+                )}
                 <label>
                   {tr('baseBranch')}
                   <select
-                    value={input.git?.mode === 'managed' ? (input.git.baseBranch ?? '') : ''}
-                    onChange={(event) =>
+                    value={commitBase ? ':commit' : (managed.baseBranch ?? '')}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setCommitBase(value === ':commit');
                       setInput({
                         ...input,
                         git: {
                           mode: 'managed',
-                          ...(event.target.value ? { baseBranch: event.target.value } : {}),
+                          branchName: managed.branchName,
+                          ...(value && value !== ':commit' ? { baseBranch: value } : {}),
                         },
-                      })
-                    }
+                      });
+                    }}
                   >
                     <option value="">
                       {tr('baseCurrent')}
@@ -255,17 +303,42 @@ export function TaskForm({
                         {branch}
                       </option>
                     ))}
+                    {!derived && <option value=":commit">{tr('gitCommitBase')}</option>}
                   </select>
                 </label>
-                <button
-                  type="button"
-                  disabled={loadingBranches}
-                  onClick={() => void refreshBranches()}
-                >
-                  {tr('refreshBranches')}
-                </button>
+                {commitBase && (
+                  <>
+                    <label>
+                      {tr('gitCommitId')}
+                      <input
+                        value={commitHash}
+                        maxLength={64}
+                        onChange={(event) => setCommitHash(event.target.value)}
+                      />
+                    </label>
+                    {!!repository?.commits?.length && (
+                      <label>
+                        {tr('gitRecentCommit')}
+                        <select
+                          value={
+                            repository.commits.some((entry) => entry.id === commitHash)
+                              ? commitHash
+                              : ''
+                          }
+                          onChange={(event) => setCommitHash(event.target.value)}
+                        >
+                          <option value="">{tr('gitCommitBase')}</option>
+                          {repository.commits.map(({ id, subject }) => (
+                            <option key={id} value={id}>
+                              {id.slice(0, 12)} · {subject}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                  </>
+                )}
                 {repository?.dirty && <p className="notice warning">{tr('baseDirty')}</p>}
-                {branchError && <ErrorNotice error={branchError} locale={snapshot.locale} />}
               </>
             )}
             {input.git?.mode === 'branch' && (
@@ -289,21 +362,25 @@ export function TaskForm({
                     ))}
                   </select>
                 </label>
-                <button
-                  type="button"
-                  disabled={loadingBranches}
-                  onClick={() => void refreshBranches()}
-                >
-                  {tr('refreshBranches')}
-                </button>
-                {repository && (
-                  <p className="hint">
-                    {tr('gitCurrentBranch')}: {repository.currentBranch || tr('gitDetached')}
-                  </p>
-                )}
-                {branchError && <ErrorNotice error={branchError} locale={snapshot.locale} />}
               </>
             )}
+            {!managed && repository && (
+              <p className="hint">
+                {tr('gitCurrentBranch')} · {repository.currentBranch || tr('gitDetached')}{' '}
+                {repository.headCommit?.slice(0, 12)}
+              </p>
+            )}
+            {!managed &&
+              repository?.dirty &&
+              (input.git?.mode === 'current' ||
+                (input.git?.mode === 'branch' &&
+                  input.git.branch === repository.currentBranch)) && (
+                <p className="notice">{tr('gitUseInProgress')}</p>
+              )}
+            <button type="button" disabled={loadingBranches} onClick={() => void refreshBranches()}>
+              {tr('refreshBranches')}
+            </button>
+            {branchError && <ErrorNotice error={branchError} locale={snapshot.locale} />}
           </fieldset>
           {strategyLocked && <p className="hint">{tr('gitLocked')}</p>}
           {input.git?.mode !== 'managed' && <p className="notice warning">{tr('gitDirectHint')}</p>}
@@ -430,12 +507,22 @@ function TaskHome({
         run.taskId === task.id &&
         (run.kind !== 'conversation' || !terminalStatuses.includes(run.status)),
     );
+  const paused = tasks.filter((task) =>
+    preview ? task.status === 'paused' : state(task)?.status === 'paused',
+  ).length;
   const active = tasks.filter((task) =>
     preview
-      ? ['working', 'reviewing', 'paused'].includes(task.status)
-      : state(task) && !terminalStatuses.includes(state(task)!.status),
+      ? ['working', 'reviewing'].includes(task.status)
+      : (state(task) &&
+          state(task)?.status !== 'paused' &&
+          !terminalStatuses.includes(state(task)!.status)) ||
+        execution.startingTaskIds?.includes(task.id),
   ).length;
-  const waiting = tasks.filter((task) => (preview ? task.status === 'draft' : !state(task))).length;
+  const waiting = tasks.filter((task) =>
+    preview
+      ? task.status === 'draft'
+      : !state(task) && !execution.startingTaskIds?.includes(task.id),
+  ).length;
   const completed = tasks.filter((task) =>
     preview ? task.status === 'completed' : state(task)?.status === 'completed',
   ).length;
@@ -457,6 +544,11 @@ function TaskHome({
             <span>
               {tr('activeTasks')} {active}
             </span>
+            {paused > 0 && (
+              <span>
+                {tr('paused')} {paused}
+              </span>
+            )}
             <span>
               {tr('pendingTask')} {waiting}
             </span>
@@ -465,27 +557,37 @@ function TaskHome({
             </span>
           </div>
           <div className="task-list">
-            {tasks.map((task) => (
-              <article className="task-item" key={task.id}>
-                <button
-                  className="task-select"
-                  onClick={() => onSelect(task)}
-                  aria-label={task.name}
-                  title={task.name}
-                >
-                  <strong>{task.name}</strong>
-                </button>
-                <button
-                  className="icon-button task-delete"
-                  aria-label={`${tr('deleteTask')}: ${task.name}`}
-                  title={tr(preview ? 'readonly' : 'deleteTask')}
-                  disabled={preview || pending}
-                  onClick={() => onDelete(task as TaskDraft)}
-                >
-                  <Icon name="trash" />
-                </button>
-              </article>
-            ))}
+            {tasks.map((task) => {
+              const run = state(task);
+              const starting = execution.startingTaskIds?.includes(task.id);
+              return (
+                <article className="task-item" key={task.id}>
+                  <button
+                    className="task-select"
+                    onClick={() => onSelect(task)}
+                    aria-label={task.name}
+                    title={task.name}
+                  >
+                    <strong>{task.name}</strong>
+                    {(run || starting) && (
+                      <small className="task-row-status" title={run?.branch}>
+                        {tr(statusKey(run?.status ?? 'preparing'))}
+                        {run?.branch && ` · ${run.branch}`}
+                      </small>
+                    )}
+                  </button>
+                  <button
+                    className="icon-button task-delete"
+                    aria-label={`${tr('deleteTask')}: ${task.name}`}
+                    title={tr(preview ? 'readonly' : 'deleteTask')}
+                    disabled={preview || pending}
+                    onClick={() => onDelete(task as TaskDraft)}
+                  >
+                    <Icon name="trash" />
+                  </button>
+                </article>
+              );
+            })}
           </div>
         </>
       ) : (

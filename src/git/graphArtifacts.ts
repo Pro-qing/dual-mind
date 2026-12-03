@@ -7,7 +7,12 @@ import {
 import type { TaskGitWorkspace } from '../shared/execution';
 import { OperationError } from '../shared/errors';
 import { artifactHash } from './artifactFiles';
-import { captureGraph, captureRepository, type RepositoryDelta } from './repositoryChanges';
+import {
+  artifactChanges,
+  captureGraph,
+  captureRepository,
+  type RepositoryDelta,
+} from './repositoryChanges';
 import {
   gitHead,
   gitRef,
@@ -100,6 +105,7 @@ export async function inspectGraph(context: GraphArtifactContext): Promise<TaskA
   const state = cleaned || removing ? undefined : await graphCurrent(context);
   const repositories: ArtifactRepository[] = [];
   for (const delta of state?.deltas ?? []) {
+    const changes = artifactChanges(record, delta);
     repositories.push({
       path: delta.repo.path,
       baseCommit: delta.repo.baseCommit,
@@ -107,8 +113,8 @@ export async function inspectGraph(context: GraphArtifactContext): Promise<TaskA
       sourceBranch: delta.repo.sourceBranch,
       branchHeads: {},
       needsMerge: delta.head !== delta.repo.baseCommit,
-      changes: delta.changes.slice(0, artifactPageSize),
-      changeCount: delta.changes.length,
+      changes: changes.slice(0, artifactPageSize),
+      changeCount: changes.length,
     });
   }
   const accepted = Boolean(state && entry.accepted?.revision === state.revision);

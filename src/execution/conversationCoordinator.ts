@@ -1,3 +1,4 @@
+import { conversationTurn } from './recordProjection';
 import { OperationError } from '../shared/errors';
 import { validatePlan } from './contracts';
 import { StoreError } from '../core/store';
@@ -47,13 +48,13 @@ export async function sendMessage(
     userRequestId: id,
     status: 'pending',
   };
-  const saved = await this.serializeMessage(() => this.records.putMessage(message, true));
+  const saved = await this.serializeMessage(taskId, () => this.records.putMessage(message, true));
   this.notify();
   // A retry acknowledges the durable message without launching a second execution.
   if (saved !== message) {
     return;
   }
-  const active = this.active;
+  const active = this.active.get(taskId);
   if (active?.summary.taskId === taskId && active.finalizing) {
     void active.done
       .then(async () => {
@@ -65,7 +66,7 @@ export async function sendMessage(
         }
       })
       .catch(() => undefined);
-  } else if (!active && !this.starting) {
+  } else if (!active && !this.starting.has(taskId)) {
     const latest = this.records.runs.find((r) => r.taskId === taskId);
     if (latest && ['completed', 'answered', 'roundLimit'].includes(latest.status)) {
       await this.launchMessages(taskId);
@@ -74,10 +75,17 @@ export async function sendMessage(
 }
 export function serializeMessage<T>(
   this: ExecutionRuntime,
+  taskId: string,
   operation: () => Promise<T>,
 ): Promise<T> {
-  const result = this.messageAdmission.then(operation);
-  this.messageAdmission = result.catch(() => undefined);
+  const result = (this.messageAdmission.get(taskId) ?? Promise.resolve()).then(operation);
+  const settled = result.catch(() => undefined);
+  this.messageAdmission.set(taskId, settled);
+  void settled.then(() => {
+    if (this.messageAdmission.get(taskId) === settled) {
+      this.messageAdmission.delete(taskId);
+    }
+  });
   return result;
 }
 export function finishMessages(
@@ -86,7 +94,7 @@ export function finishMessages(
   status: RunStatus,
   verify?: () => Promise<void>,
 ) {
-  return this.serializeMessage(async () => {
+  return this.serializeMessage(a.summary.taskId, async () => {
     if ((await this.records.pending(a.summary.taskId)).length) {
       return false;
     }
@@ -165,6 +173,7 @@ export async function processMessages(this: ExecutionRuntime, a: Active): Promis
         time: new Date().toISOString(),
         role: 'reviewer',
         kind: 'answer',
+        ...conversationTurn(a),
         text: result.answer,
         userRequestId: a.userRequestId,
         runId: a.summary.id,
@@ -198,6 +207,8 @@ export async function processMessages(this: ExecutionRuntime, a: Active): Promis
           round: a.summary.round,
           agent: 'reviewer',
           text: a.summary.plan!.objective,
+          userRequestId: a.userRequestId,
+          ...conversationTurn(a),
         });
         await this.persist(a);
       }

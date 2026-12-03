@@ -2,7 +2,7 @@
 
 [简体中文](../zh/development.md) · [Documentation](./README.md)
 
-**Source version 0.1.8 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.1.8.md)
+**Source version 0.2.0 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.2.0.md)
 
 ## Environment
 

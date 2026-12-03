@@ -361,7 +361,13 @@ function RepositoryManifest({
       <ul>
         {files.map((change) => (
           <li key={change.path}>
-            <code>{change.status}</code> {change.path}
+            {change.status && (
+              <>
+                <code>{change.status}</code>{' '}
+              </>
+            )}
+            {change.path}
+            {change.origin && ` · ${tr(`artifactOrigin_${change.origin}`)}`}
             {change.gitlink &&
               ` · ${change.before?.slice(0, 12) ?? ''} → ${change.after?.slice(0, 12) ?? ''}`}
             {change.gitlink &&
@@ -391,7 +397,9 @@ export function ArtifactPanel({ task, expanded }: { task: TaskDraft; expanded: b
   const [operation, setOperation] = useState<Operation>();
   const [diffRefresh, setDiffRefresh] = useState(0);
   const run = execution.runs.find((r) => r.taskId === task.id);
-  const active = execution.runs.some((r) => !terminalStatuses.includes(r.status));
+  const active = execution.runs.some(
+    (r) => r.taskId === task.id && !terminalStatuses.includes(r.status),
+  );
   const entry = execution.artifacts?.find((e) => e.taskId === task.id);
   useEffect(() => {
     if (expanded && prepared && !active) {
@@ -401,7 +409,7 @@ export function ArtifactPanel({ task, expanded }: { task: TaskDraft; expanded: b
   if (!prepared && !entry) {
     return null;
   }
-  const blocked = loading || Boolean(execution.gitOperationTaskId);
+  const blocked = loading || Boolean(execution.gitOperationTaskIds?.includes(task.id));
   const mergePending = Boolean(
     value?.repositoryMerge && !['integrated', 'aborted'].includes(value.repositoryMerge.state),
   );
@@ -428,7 +436,7 @@ export function ArtifactPanel({ task, expanded }: { task: TaskDraft; expanded: b
         <TaskFileDiffs
           taskId={task.id}
           expanded={expanded}
-          disabled={active || Boolean(execution.gitOperationTaskId)}
+          disabled={active || Boolean(execution.gitOperationTaskIds?.includes(task.id))}
           refreshCount={diffRefresh}
         />
       )}
@@ -610,7 +618,7 @@ function MergeActions({
       }
     }
   };
-  const disabled = busy || Boolean(execution.gitOperationTaskId);
+  const disabled = busy || Boolean(execution.gitOperationTaskIds?.includes(taskId));
   return (
     <section className="merge-actions">
       <MergeLocation merge={value.merge!} />
@@ -1190,7 +1198,7 @@ export function DeleteTaskDialog({
   );
 }
 export function SavedArtifacts() {
-  const { execute, tr, snapshot, openDerived, openTask, execution } = useUI();
+  const { execute, tr, snapshot, openDerived, openTask } = useUI();
   const [items, setItems] = useState<SavedArtifact[]>([]),
     [error, setError] = useState<AppError>(),
     [busy, setBusy] = useState(false);
@@ -1222,10 +1230,7 @@ export function SavedArtifacts() {
   useEffect(() => {
     void refresh();
   }, []);
-  const blocked =
-    busy ||
-    Boolean(execution.gitOperationTaskId) ||
-    execution.runs.some((r) => !terminalStatuses.includes(r.status));
+  const blocked = busy;
   return (
     <section className="settings-main form-stack">
       <h2>{tr('savedArtifacts')}</h2>

@@ -29,7 +29,7 @@ export class RunRecords {
     private readonly state: StateStorage,
     private readonly root: () => string | undefined,
   ) {}
-  async initialize(): Promise<void> {
+  async initialize(hasLiveOwner?: (runId: string) => Promise<boolean>): Promise<void> {
     const stored = this.state.get<{ version: number; config: ExecutionConfig; runs: RunSummary[] }>(
       executionStorageKey,
       { version: 1, config: emptyExecutionConfig(), runs: [] },
@@ -39,11 +39,16 @@ export class RunRecords {
     }
     this.config = validateConfig(stored.config);
     this.runs = structuredClone(stored.runs);
+    const liveRuns = new Set<string>();
     for (const run of this.runs) {
       if (!/^[0-9a-f-]{36}$/.test(run.id) || !Number.isSafeInteger(run.sequence)) {
         throw new OperationError('executionRecordInvalid');
       }
       if (!terminalStatuses.includes(run.status)) {
+        if (await hasLiveOwner?.(run.id)) {
+          liveRuns.add(run.id);
+          continue;
+        }
         run.status = 'interrupted';
         run.updatedAt = new Date().toISOString();
         run.fault = { code: 'executionInterrupted' };
@@ -54,7 +59,9 @@ export class RunRecords {
       const messages = await this.messages(taskId);
       await this.updateMessages(
         taskId,
-        messages.filter((m) => m.status === 'processing').map((m) => m.id),
+        messages
+          .filter((m) => m.status === 'processing' && (!m.runId || !liveRuns.has(m.runId)))
+          .map((m) => m.id),
         'pending',
         undefined,
         { code: 'executionInterrupted' },
@@ -113,6 +120,7 @@ export class RunRecords {
     }
     await this.chain;
     const result: RunEvent[] = [];
+    const legacyTurns = new Map<string, { key: string; id: string }>();
     const stream = createReadStream(join(root, 'runs', `${runId}.jsonl`), { encoding: 'utf8' });
     const lines = createInterface({ input: stream, crlfDelay: Infinity });
     try {
@@ -124,6 +132,14 @@ export class RunRecords {
           continue;
         }
         if (event.runId === runId && event.sequence < before) {
+          if (!event.turnId && !['state', 'feedback'].includes(event.kind)) {
+            const request = event.userRequestId ?? '';
+            const key = `${event.agent ?? 'system'}:${event.round ?? ''}`;
+            const previous = legacyTurns.get(request);
+            const turn = previous?.key === key ? previous : { key, id: `legacy:${event.sequence}` };
+            legacyTurns.set(request, turn);
+            event.turnId = turn.id;
+          }
           result.push(event);
           if (result.length > limit) {
             result.shift();
@@ -327,6 +343,8 @@ export class RunRecords {
               userRequestId: event.userRequestId,
               sequence: event.sequence,
               round: event.round,
+              turnId: event.turnId,
+              turnPhase: event.turnPhase,
             };
             processMessages.set(key, message);
             messages.push(message);
@@ -343,19 +361,31 @@ export class RunRecords {
             userRequestId: event.userRequestId,
             sequence: event.sequence,
             round: event.round,
+            turnId: event.turnId,
+            turnPhase: event.turnPhase,
             detail,
           });
-        } else if (event.kind === 'error' || event.kind === 'feedback' || event.kind === 'review') {
+        } else if (
+          event.kind === 'error' ||
+          event.kind === 'feedback' ||
+          event.kind === 'review' ||
+          (detail?.type === 'command' && ['preparing', 'checking'].includes(event.turnPhase ?? ''))
+        ) {
+          const command = detail?.type === 'command' ? detail.command : undefined;
           messages.push({
             id: `${event.runId}:${String(event.sequence).padStart(10, '0')}`,
             taskId,
             time: event.time,
-            role: 'system',
+            role: command ? 'system' : (event.agent ?? 'system'),
             kind: event.kind === 'error' ? 'error' : 'legacy',
-            text: event.text,
+            text: command ? command.name : event.text,
+            detail: command ? detail : undefined,
             runId: event.runId,
             userRequestId: event.userRequestId,
             sequence: event.sequence,
+            round: event.round,
+            turnId: event.turnId,
+            turnPhase: event.turnPhase,
             fault: event.fault,
           });
         }

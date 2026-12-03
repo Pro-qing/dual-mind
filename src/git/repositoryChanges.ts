@@ -35,6 +35,7 @@ export interface RepositoryDelta {
   index: string;
   content: string;
   excluded: string[];
+  changeFingerprints?: [string, string][];
 }
 
 function treeRecord(record: Buffer) {
@@ -48,7 +49,13 @@ export async function captureRepository(
   record: TaskGitWorkspace,
   repo: TaskRepository,
   signal?: AbortSignal,
-  options: { ignored?: boolean; base?: string; removed?: ReadonlyMap<string, string> } = {},
+  options: {
+    ignored?: boolean;
+    base?: string;
+    removed?: ReadonlyMap<string, string>;
+    origins?: boolean;
+    requireMerged?: boolean;
+  } = {},
 ): Promise<RepositoryDelta> {
   const directory = repositoryDirectory(record.directory, repo.path);
   const head = await gitHead(git, directory, signal);
@@ -60,6 +67,8 @@ export async function captureRepository(
     children.map((child) => [relativeToRepository(repo, child.path), child]),
   );
   const index = createHash('sha256');
+  const entries = options.origins ? new Map<string, string>() : undefined;
+  let unmerged = false;
   const trackedDirectories = new Set<string>();
   await git.checkedRecords(
     ['ls-files', '--stage', '-z'],
@@ -69,6 +78,8 @@ export async function captureRepository(
       const tab = entry.indexOf(9);
       const [mode, hash, stage] = entry.toString('ascii', 0, tab).split(' ');
       const name = recordText(entry.subarray(tab + 1));
+      unmerged ||= stage !== '0';
+      entries?.set(name, `${mode} ${hash}`);
       if (mode === '160000' && stage === '0') {
         links.set(name, hash);
       }
@@ -81,8 +92,19 @@ export async function captureRepository(
     },
     signal,
   );
+  if (options.requireMerged && unmerged) {
+    throw new OperationError(
+      'workspaceConflict',
+      undefined,
+      `Resolve unmerged files at ${repo.path || '.'} before starting.`,
+    );
+  }
   if (links.size !== childNames.size || [...links.keys()].some((name) => !childNames.has(name))) {
-    throw new OperationError('submoduleLayoutChanged');
+    throw new OperationError(
+      'submoduleLayoutChanged',
+      undefined,
+      `Gitlink paths changed at ${repo.path || '.'}.`,
+    );
   }
   let diffStatus: string | undefined;
   if (head !== base) {
@@ -190,6 +212,7 @@ export async function captureRepository(
   const algorithm = await objectFormat(git, directory);
   const files: ArtifactFile[] = [];
   const changes: RepositoryChange[] = [];
+  const fingerprints = options.origins ? new Map<string, string>() : undefined;
   for (const [name, label] of [...names].sort(([a], [b]) => a.localeCompare(b))) {
     if (childNames.has(name)) {
       continue;
@@ -204,6 +227,7 @@ export async function captureRepository(
     }
     if (changed || label.length === 2) {
       changes.push({ path: name, status: label });
+      fingerprints?.set(name, artifactHash([label, entries?.get(name), file.hash, fileMode(file)]));
     }
   }
   const pins: string[][] = [];
@@ -216,6 +240,7 @@ export async function captureRepository(
     pins.push([name, indexPin, after]);
     if (before !== after || before !== indexPin) {
       changes.push({ path: name, status: 'M', gitlink: true, before, after, index: indexPin });
+      fingerprints?.set(name, artifactHash([indexPin, after]));
     }
   }
   if ((await gitHead(git, directory, signal)) !== head) {
@@ -232,11 +257,57 @@ export async function captureRepository(
     head,
     files,
     changes,
+    ...(fingerprints ? { changeFingerprints: [...fingerprints] } : {}),
     content,
     index: indexHash,
     excluded: [...excluded].sort(),
     revision: artifactHash({ head, content, pins, status: status.digest('hex'), index: indexHash }),
   };
+}
+
+export function artifactChanges(
+  record: TaskGitWorkspace,
+  delta: RepositoryDelta,
+): RepositoryChange[] {
+  const start = record.startingChanges?.[delta.repo.path];
+  if (!start || !delta.changeFingerprints) {
+    return delta.changes;
+  }
+  const original = new Map(start);
+  const fingerprints = new Map(delta.changeFingerprints);
+  const changes = delta.changes.map((change): RepositoryChange => {
+    const before = original.get(change.path);
+    original.delete(change.path);
+    return {
+      ...change,
+      origin:
+        before === undefined
+          ? 'new'
+          : before === fingerprints.get(change.path)
+            ? 'existing'
+            : 'modified',
+    };
+  });
+  for (const path of original.keys()) {
+    changes.push({ path, status: '', origin: 'restored' });
+  }
+  return changes.sort((left, right) => left.path.localeCompare(right.path));
+}
+
+export async function startingChanges(
+  git: GitProcess,
+  record: TaskGitWorkspace,
+  signal?: AbortSignal,
+) {
+  const entries = [];
+  for (const repo of taskRepositories(record)) {
+    const delta = await captureRepository(git, record, repo, signal, {
+      origins: true,
+      requireMerged: true,
+    });
+    entries.push([repo.path, delta.changeFingerprints!]);
+  }
+  return Object.fromEntries(entries) as NonNullable<TaskGitWorkspace['startingChanges']>;
 }
 
 function ignoredGeneratedDirectory(name: string, tracked: Set<string>) {
@@ -266,7 +337,12 @@ export async function captureGraph(
 ) {
   const deltas = [];
   for (const repo of taskRepositories(record)) {
-    deltas.push(await captureRepository(git, record, repo, signal, { ignored }));
+    deltas.push(
+      await captureRepository(git, record, repo, signal, {
+        ignored,
+        origins: Boolean(record.startingChanges),
+      }),
+    );
   }
   return {
     deltas,

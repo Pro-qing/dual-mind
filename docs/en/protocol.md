@@ -6,7 +6,7 @@
 
 **Current capabilities:** [worktrees, context summaries and artifact operations](./task-lifecycle.md), together with [tool-error handling](./tool-errors.md), were introduced in 0.0.6 with host and frontend support. [Scenes 30–34](./task-lifecycle-proposal.md) and [scenes 35–37](./tool-errors-proposal.md) retain their original approval and implementation records.
 
-**Source version 0.1.8 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.1.8.md)
+**Source version 0.2.0 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.2.0.md)
 
 ## Page state and error compatibility
 
@@ -222,3 +222,5 @@ Optional `ExecutionEnvironmentSummary.python?` contains `complete` and `interpre
 Each probe reuses a separate `environment` recovery operation; no model tool or Webview request is added. Its result contains only redacted identity/status, without raw stdout/stderr. An internal `runProcess` output-limit option caps probes at 4 KiB; ordinary commands retain the shared 2 MiB limit. Discovery is neither third-party package verification nor acceptance evidence. See [local Python](./local-python.md).
 
 Conversation and evidence pages add optional `requests: RequestSummary[]`, supplying IDs, original text, timestamps, message status and associated run status for requests referenced on the page, even when the original message is on another page. Initial text comes from redacted run metadata; existing JSONL is not rewritten. Missing legacy metadata uses an identifiable title without inventing text. Evidence includes plans, submissions and reviews while preserving command/tool output aggregation and historical error counts. `ChatView` adds optional `taskPanel`, `conversationGroups` and `evidenceGroups`, retaining version 1 and storing only panel enums, IDs and boolean display preferences, never message bodies.
+
+Run events and chat messages carry optional `turnId` and `turnPhase`. Evidence and chat use the same chronological turn grouping. Legacy grouping is inferred before pagination. Expansion state is stored per task and surface.

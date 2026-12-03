@@ -434,6 +434,57 @@ export class GraphPreparation {
     await this.ports.save(record, signal);
   }
 
+  async inPlace(record: TaskGitWorkspace, signal?: AbortSignal) {
+    const scan = async (relative: string, parent?: TaskRepository, name?: string, url?: string) => {
+      const directory = repositoryDirectory(record.directory, relative);
+      const identity = await repositoryIdentity(this.git, directory, signal);
+      if (!identity) {
+        graphError('workspaceChanged', `Initialize and verify ${relative || '.'} before starting.`);
+      }
+      const baseCommit = await gitHead(this.git, directory, signal);
+      const branch = await gitBranch(this.git, directory, signal);
+      if (
+        !parent &&
+        (baseCommit !== record.baseCommit ||
+          branch !== (record.branch === '(detached HEAD)' ? undefined : record.branch))
+      ) {
+        graphError('workspaceChanged', 'The source checkout changed during preparation.');
+      }
+      if (
+        (await optionalStat(path.join(identity.gitDir, 'MERGE_HEAD'))) ||
+        (await optionalStat(path.join(identity.gitDir, 'rebase-merge'))) ||
+        (await optionalStat(path.join(identity.gitDir, 'rebase-apply'))) ||
+        (await optionalStat(path.join(identity.gitDir, 'CHERRY_PICK_HEAD'))) ||
+        (await optionalStat(path.join(identity.gitDir, 'REVERT_HEAD')))
+      ) {
+        graphError(
+          'workspaceConflict',
+          `Complete the Git operation at ${relative || '.'} before starting.`,
+        );
+      }
+      const repo: TaskRepository = {
+        path: relative,
+        parent: parent?.path,
+        name,
+        url,
+        baseCommit,
+        branch,
+        sourceBranch: branch,
+        source: identity,
+        checkout: identity,
+      };
+      record.graph!.repositories.push(repo);
+      if (await this.git.hasTreeSubmodules(directory, baseCommit, signal)) {
+        for (const child of await registeredSubmodules(this.git, directory, baseCommit, signal)) {
+          await scan(repositoryPath(repo, child.path), repo, child.name, child.url);
+        }
+      }
+    };
+    record.graph = { mode: 'direct', repositories: [] };
+    await scan('');
+    await verifyGraph(this.git, record, signal, true);
+  }
+
   private async checkIgnoredConflicts(
     directory: string,
     before: string,

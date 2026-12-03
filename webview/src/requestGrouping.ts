@@ -10,7 +10,58 @@ export interface RequestGroup<T> {
 }
 export const earlierRequest = 'legacy';
 export function recordRole(item: GroupRecord): RecordRole {
+  if (
+    item.turnPhase === 'preparing' ||
+    item.turnPhase === 'checking' ||
+    item.turnPhase === 'recovering'
+  ) {
+    return 'system';
+  }
   return 'role' in item ? item.role : (item.agent ?? 'system');
+}
+
+export function turnKey(request: string, item: GroupRecord) {
+  return JSON.stringify([
+    request,
+    item.runId ?? '',
+    item.turnId ?? ('id' in item ? item.id : item.sequence),
+    recordRole(item),
+  ]);
+}
+
+export function groupTurns<T extends GroupRecord>(group: RequestGroup<T>) {
+  const turns = new Map<
+    string,
+    { id: string; role: Exclude<RecordRole, 'user'>; records: T[]; legacy: boolean }
+  >();
+  let previous: T | undefined;
+  let previousKey: string | undefined;
+  for (const item of group.items) {
+    const role = recordRole(item);
+    if (role === 'user') {
+      continue;
+    }
+    const id =
+      !item.turnId &&
+      previous &&
+      !previous.turnId &&
+      recordRole(previous) === role &&
+      item.runId === previous.runId &&
+      item.round === previous.round
+        ? previousKey!
+        : turnKey(group.id, item);
+    const turn = turns.get(id) ?? {
+      id,
+      role,
+      records: [],
+      legacy: !item.turnId || item.turnId.startsWith('legacy:'),
+    };
+    turn.records.push(item);
+    turns.set(id, turn);
+    previous = item;
+    previousKey = id;
+  }
+  return [...turns.values()];
 }
 export function groupRequests<T extends GroupRecord>(
   items: readonly T[],

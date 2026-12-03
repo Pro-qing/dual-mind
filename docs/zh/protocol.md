@@ -6,7 +6,7 @@
 
 **当前功能：**[工作树、上下文摘要与成果收尾](./task-lifecycle.md)及[工具错误处理](./tool-errors.md)的宿主与前端自 0.0.6 起提供。[场景 30–34](./task-lifecycle-proposal.md)与[场景 35–37](./tool-errors-proposal.md)保留原审核和实现记录。
 
-**当前源码版本 0.1.8 · 2026-12-03 在本地准备。** [版本说明](./release-notes-0.1.8.md)
+**当前源码版本 0.2.0 · 2026-12-03 在本地准备。** [版本说明](./release-notes-0.2.0.md)
 
 ## 页面状态与错误兼容
 
@@ -113,7 +113,7 @@ Webview 本地导航为 `{view: "home"}`、`{view: "task", taskId}` 或 `{view: 
 
 `TaskInput.git`／`TaskDraft.git` 为可选字段：`{mode: "managed"}`、`{mode: "current"}` 或 `{mode: "branch", branch: "已有本地分支名"}`。旧任务缺省按专用模式解释；编辑时省略字段保留已有选择。宿主拒绝准备后的策略变更，不接受任意路径、版本表达式或 Git 命令参数。
 
-执行操作 `git.branches` 只读返回 `repository: {currentBranch, branches, dirty, branchHeads}` 及执行状态，不要求先保存任务，仅列出本地分支。执行状态通过 `preparedTaskIds` 让准备中断后的表单也保持锁定。`RunSummary.git` 保存实际执行绑定，含 `baseCommit`、`headCommit`。旧执行记录缺省使用专用目录登记。`binding(taskId, expected?)` 只验证、不准备；预览／打开目录不能切换分支或重置基准。直接模式每次开始／重新执行检查目录干净并记录新基准，旧记录在分支或 HEAD 不符时拒绝访问。聊天续接通过 `binding` 复用目录及未提交成果，不调用 `prepare`，新成果须取得新验证证据。
+`git.branches` 返回当前分支、提交、已有改动状态、本地分支和近期提交。`git.base.resolve` 读取本地对象并将唯一的提交哈希解析为完整 ID。专用策略可带 `branchName` 和 `baseCommit`，后者与 `baseBranch` 互斥。执行快照按任务返回 `activities`、`startingTaskIds` 和 `gitOperationTaskIds`。原地运行保存实际基点与启动改动指纹。`binding` 校验保存的目录、分支和 HEAD。
 
 删除任务保留登记及成果。上文 worktree 人工清理步骤只适用于专用模式，不可对用户当前项目执行；直接模式不会自动还原文件或切回原分支。
 
@@ -222,3 +222,5 @@ UI → 宿主 `view.state` 镜像显示状态，`navigation.ack` 使用导航请
 每个探测复用独立的 `environment` 恢复操作类型，不新增模型工具或 Webview 请求。其 `result` 仅含脱敏身份／状态，原始 stdout／stderr 不入日志。内部 `runProcess` 可选输出上限用于将探测限制为 4 KiB；普通命令仍采用共享 2 MiB 上限。发现结果不是第三方包可用性或业务验收证据。详见[本机 Python](./local-python.md)。
 
 聊天和证据分页增加可选 `requests: RequestSummary[]`，按当前页涉及的请求提供 ID、原文、时间、消息状态及关联运行状态；原消息不在当前页时也可得到标题。首次需求来自已脱敏运行元数据，原 JSONL 不改写；仅缺失旧元数据时使用可识别的无原文标题。证据分页包含方案、提交和审查，保留命令／工具输出聚合及历史错误计数。`ChatView` 新增可选 `taskPanel`、`conversationGroups` 和 `evidenceGroups`；保持版本 1，只持久化面板枚举、ID 与布尔折叠偏好，不持久化消息正文。
+
+运行事件和对话消息带可选 `turnId` 与 `turnPhase`，在同一需求下按实际阶段折叠。分页前为旧事件推导稳定分组，展开偏好按任务和面板保存。

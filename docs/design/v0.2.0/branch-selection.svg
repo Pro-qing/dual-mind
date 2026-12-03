@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="title desc">
+  <title id="title">DualMind · 新建任务时选择开发分支</title>
+  <desc id="desc">左侧是自定义新分支表单，右侧展示当前分支、指定本地分支和自动命名的专用分支各自的选项。</desc>
+  <style>
+    text { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 14px; fill: #e6ebf2; }
+    .heading { font-size: 32px; font-weight: 700; }
+    .panel-title { font-size: 18px; font-weight: 700; }
+    .label { font-weight: 600; }
+    .muted { fill: #aebaca; }
+    .small { font-size: 12px; }
+    .mono { font-family: 'DejaVu Sans Mono', monospace; font-size: 13px; }
+    .link { fill: #9ad0ff; }
+    .button-label { fill: #fff; font-weight: 600; }
+    .panel { fill: #1c222a; stroke: #3a4656; }
+    .field { fill: #161b22; stroke: #445264; }
+    .primary { fill: #1c63a6; stroke: #6298c8; }
+    .line { stroke: #3a4656; }
+    .icon { fill: none; stroke: #b9c7d8; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <rect width="1440" height="900" fill="#131820"/>
+  <text x="72" y="88" class="heading">选择任务的开发分支</text>
+  <text x="72" y="120" class="muted">选择当前检出或从本地分支与提交准备独立检出</text>
+
+  <g id="new-task">
+    <rect x="72" y="152" width="456" height="660" rx="12" class="panel"/>
+    <text x="96" y="188" class="panel-title">新建任务</text>
+    <path d="M495 177l10 10m0-10-10 10" class="icon"/>
+    <path d="M72 207H528" class="line"/>
+    <text x="96" y="235" class="label">任务名称 *</text>
+    <rect x="96" y="248" width="408" height="38" rx="5" class="field"/>
+    <text x="109" y="273">修复导入警告</text>
+    <text x="96" y="313" class="label">需求 *</text>
+    <rect x="96" y="326" width="408" height="56" rx="5" class="field"/>
+    <text x="109" y="351">保留成功导入的记录，并按行显示解析警告。</text>
+
+    <text x="96" y="412" class="label">开发分支</text>
+    <rect x="96" y="426" width="408" height="38" rx="5" class="field"/>
+    <text x="109" y="451">自定义新分支</text>
+    <path d="m480 442 5 5 5-5" class="icon"/>
+    <text x="96" y="492" class="label">分支名 *</text>
+    <rect x="95" y="505" width="410" height="40" rx="5" fill="#161b22" stroke="#78b7ed" stroke-width="2"/>
+    <text x="109" y="531" class="mono">fix/import-warnings</text>
+    <text x="96" y="574" class="label">基点</text>
+    <rect x="96" y="588" width="408" height="38" rx="5" class="field"/>
+    <text x="109" y="613">当前 HEAD</text>
+    <text x="207" y="612" class="mono muted">main · 5ce614a</text>
+    <path d="m480 604 5 5 5-5" class="icon"/>
+
+    <rect x="96" y="649" width="408" height="47" rx="5" fill="#203041"/>
+    <path d="M115 662v19m0-8h9m0 0v-8m-9-3h-2m13 3h-4" class="icon"/>
+    <text x="136" y="679">开始时创建分支和独立工作目录</text>
+    <path d="M72 746H528" class="line"/>
+    <text x="96" y="785" class="muted small">创建后在任务详情中开始执行</text>
+    <rect x="334" y="761" width="66" height="34" rx="5" class="field"/>
+    <text x="367" y="783" text-anchor="middle">取消</text>
+    <rect x="409" y="761" width="95" height="34" rx="5" class="primary"/>
+    <text x="456.5" y="783" class="button-label" text-anchor="middle">创建任务</text>
+  </g>
+
+  <g id="other-options">
+    <text x="564" y="175" class="panel-title">其他分支选项</text>
+    <rect x="564" y="195" width="804" height="167" rx="12" class="panel"/>
+    <text x="588" y="231" class="panel-title">当前分支</text>
+    <text x="588" y="261" class="muted">直接在打开的目录开发</text>
+    <text x="588" y="306" class="label">检出目录</text>
+    <text x="588" y="331" class="mono muted">/work/atlas</text>
+    <text x="972" y="231" class="label">已检出分支</text>
+    <rect x="972" y="246" width="372" height="40" rx="5" class="field"/>
+    <text x="986" y="271" class="mono">main</text>
+    <text x="972" y="319" class="muted">继续当前未提交的进度</text>
+
+    <rect x="564" y="380" width="804" height="167" rx="12" class="panel"/>
+    <text x="588" y="416" class="panel-title">指定本地分支</text>
+    <text x="588" y="446" class="muted">确认切换后在打开的目录开发</text>
+    <text x="588" y="491" class="label">检出目录</text>
+    <text x="588" y="516" class="mono muted">/work/atlas</text>
+    <text x="972" y="416" class="label">本地分支 *</text>
+    <rect x="972" y="431" width="372" height="40" rx="5" class="field"/>
+    <text x="986" y="456" class="mono">docs/quickstart</text>
+    <path d="m1320 447 5 5 5-5" class="icon"/>
+    <text x="972" y="504" class="link">刷新分支</text>
+
+    <rect x="564" y="565" width="804" height="197" rx="12" class="panel"/>
+    <text x="588" y="601" class="panel-title">DualMind 专用分支</text>
+    <text x="588" y="631" class="muted">默认选项，自动命名，在独立目录开发</text>
+    <text x="588" y="676" class="label">任务分支</text>
+    <text x="588" y="704" class="mono muted">dualmind/&lt;任务名&gt;-&lt;短 ID&gt;</text>
+    <text x="972" y="601" class="label">基点</text>
+    <rect x="972" y="616" width="372" height="40" rx="5" class="field"/>
+    <text x="986" y="641">当前 HEAD</text>
+    <text x="1083" y="640" class="mono muted">main · 5ce614a</text>
+    <path d="m1320 632 5 5 5-5" class="icon"/>
+    <text x="972" y="689" class="muted">也可选择已有分支或指定提交</text>
+  </g>
+</svg>

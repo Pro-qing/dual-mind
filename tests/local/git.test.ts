@@ -367,9 +367,9 @@ test('large porcelain status preserves the direct and managed workspace policies
   assert.ok(before.includes(`RM ${renamed}\0file.txt\0`));
   assert.match(before, /\?\? untracked-/);
   assert.equal((await workspaces.branches()).dirty, true);
-  await assert.rejects(workspaces.prepare(await h.task(), { mode: 'current' }), {
-    code: 'dirtyRepository',
-  });
+  const current = await workspaces.prepare(await h.task(), { mode: 'current' });
+  assert.equal(current.directory, h.repo);
+  assert.equal(current.startingChanges?.[''].length, 18);
   await assert.rejects(git.checked(args, h.repo), { code: 'outputTooLarge' });
   const prepared = await workspaces.prepare(await h.task());
   assert.equal(await readFile(join(prepared.directory, 'file.txt'), 'utf8'), 'baseline\n');
@@ -563,7 +563,7 @@ test('does not copy ignored source files and rejects stale role handles after fo
   assert.equal(await readFile(join(h.repo, 'generated/output'), 'utf8'), 'source-only');
 });
 
-test('direct current mode stays in the source, freezes each run and requires clean restarts', async (t) => {
+test('direct current mode stays in the source, freezes each run and retains changes on restart', async (t) => {
   const h = await harness(t);
   const id = await h.task();
   assert.deepEqual(await h.service.branches(), {
@@ -572,6 +572,7 @@ test('direct current mode stays in the source, freezes each run and requires cle
     branches: ['main'],
     dirty: false,
     branchHeads: { main: (await h.run('rev-parse', 'HEAD')).trim() },
+    commits: [{ id: (await h.run('rev-parse', 'HEAD')).trim(), subject: 'fixture' }],
   });
   const before = await h.run('worktree', 'list', '--porcelain');
   const first = await h.service.prepare(id, { mode: 'current' });
@@ -582,7 +583,8 @@ test('direct current mode stays in the source, freezes each run and requires cle
   assert.ok(!('writeFile' in reader));
   await writer.writeFile('file.txt', 'direct result');
   assert.match(await reader.diff(), /direct result/);
-  await assert.rejects(h.service.prepare(id, { mode: 'current' }), { code: 'dirtyRepository' });
+  const restarted = await h.service.prepare(id, { mode: 'current' });
+  assert.equal(restarted.startingChanges?.[''][0]?.[0], 'file.txt');
   assert.equal(await readFile(join(h.repo, 'file.txt'), 'utf8'), 'direct result');
   await h.run('add', 'file.txt');
   await h.run('commit', '-m', 'user commit');
@@ -622,12 +624,16 @@ test('specified local branches switch safely; readonly access never switches bac
   assert.equal((await h.run('symbolic-ref', '--short', 'HEAD')).trim(), 'feature/test');
 });
 
-test('direct mode rejects dirty files, occupied branches, collisions and changed submodule layouts', async (t) => {
+test('in-place branch switches reject dirty files, occupied branches, collisions and changed submodule layouts', async (t) => {
   const h = await harness(t);
+  await h.run('branch', 'dirty-target');
   await writeFile(join(h.repo, 'untracked'), 'keep');
-  await assert.rejects(h.service.prepare(await h.task(), { mode: 'current' }), {
-    code: 'dirtyRepository',
-  });
+  await assert.rejects(
+    h.service.prepare(await h.task(), { mode: 'branch', branch: 'dirty-target' }),
+    {
+      code: 'dirtyRepository',
+    },
+  );
   await rm(join(h.repo, 'untracked'));
   await assert.rejects(h.service.prepare(await h.task(), { mode: 'branch', branch: 'missing' }), {
     code: 'workspaceConflict',
@@ -796,4 +802,52 @@ test('managed registry and bindings reject forged naming identity', async (t) =>
   await assert.rejects(h.service.binding(id, { ...created, branch: 'dualmind/forged-12345678' }), {
     code: 'workspaceChanged',
   });
+});
+
+test('a custom branch from an exact commit preserves the source index and displays change origins', async (t) => {
+  const h = await harness(t);
+  const base = (await h.run('rev-parse', 'HEAD')).trim();
+  await writeFile(join(h.repo, 'committed.txt'), 'next commit');
+  await h.run('add', 'committed.txt');
+  await h.run('commit', '-m', 'next');
+  await writeFile(join(h.repo, 'file.txt'), 'staged');
+  await h.run('add', 'file.txt');
+  await writeFile(join(h.repo, 'file.txt'), 'unstaged');
+  await writeFile(join(h.repo, 'existing.txt'), 'user data');
+  const before = await h.run('status', '--porcelain=v1', '-z');
+  const indexBefore = await readFile(join(h.repo, '.git', 'index'));
+  const historical = {
+    mode: 'managed',
+    branchName: 'dev/review-old',
+    baseCommit: await h.service.resolveBase(base.slice(0, 12)),
+  } as const;
+  await h.service.validateStrategy(historical);
+  const managed = await h.service.prepare(await h.task(), historical);
+  assert.equal(managed.branch, 'dev/review-old');
+  assert.equal(managed.baseCommit, base);
+  await assert.rejects(readFile(join(managed.directory, 'committed.txt')), { code: 'ENOENT' });
+  await assert.rejects(h.service.validateStrategy({ ...historical, branchName: 'dev' }), {
+    code: 'workspaceConflict',
+  });
+  await assert.rejects(h.service.resolveBase('file.txt'), { code: 'workspaceConflict' });
+  const id = await h.task();
+  const direct = await h.service.prepare(id, { mode: 'branch', branch: 'main' });
+  assert.equal(direct.directory, h.repo);
+  assert.equal(await h.run('status', '--porcelain=v1', '-z'), before);
+  assert.deepEqual(await readFile(join(h.repo, '.git', 'index')), indexBefore);
+  await writeFile(join(h.repo, 'file.txt'), 'continued');
+  await writeFile(join(h.repo, 'new.txt'), 'new');
+  const { repositories } = await h.service.artifacts.inspect(id);
+  assert.deepEqual(
+    repositories?.[0].changes.map(({ path, origin }) => [path, origin]),
+    [
+      ['existing.txt', 'existing'],
+      ['file.txt', 'modified'],
+      ['new.txt', 'new'],
+    ],
+  );
+  await h.run('switch', '--detach', base);
+  const detached = await h.service.prepare(await h.task(), { mode: 'current' });
+  assert.equal(detached.baseCommit, base);
+  assert.equal(detached.branch, '(detached HEAD)');
 });

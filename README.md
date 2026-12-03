@@ -42,7 +42,7 @@ Want to look around first? Select **View examples** to explore the workbench wit
 
 The supported baseline is **Ubuntu 20.04+ x64, VS Code 1.100.0+, and Git 2.25+**. You need a compatible model API and credentials, plus the toolchains required by your project. Model requests send relevant task context to your configured service; a local workbench does not mean offline inference.
 
-DualMind currently runs one task at a time. See the [environment guide](./docs/en/environment.md) for platform details and the [roadmap](./docs/en/roadmap.md) for planned capabilities.
+Version 0.2.0 runs tasks in parallel when their checkouts and Git refs permit it. See the [environment guide](./docs/en/environment.md) for platform details and the [roadmap](./docs/en/roadmap.md) for planned capabilities.
 
 ## Learn more and contribute
 

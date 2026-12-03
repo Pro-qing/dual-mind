@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900" role="img" aria-labelledby="title desc">
+  <title id="title">DualMind · 同一工作区并行执行任务</title>
+  <desc id="desc">同一仓库同时运行两个独立目录的任务，另有一个暂停任务和一个待执行任务。所选任务详情显示自己的分支、进度、对话和控制。右侧是英文窄栏。</desc>
+  <style>
+    text { font-family: 'Noto Sans CJK SC', sans-serif; font-size: 14px; fill: #e6ebf2; }
+    .heading { font-size: 32px; font-weight: 700; }
+    .panel-title { font-size: 18px; font-weight: 700; }
+    .label { font-weight: 600; }
+    .small { font-size: 12px; }
+    .mono { font-family: 'DejaVu Sans Mono', monospace; font-size: 12px; }
+    .muted { fill: #aebaca; }
+    .active { fill: #a0dcff; }
+    .paused { fill: #f1cc88; }
+    .button-label { fill: #fff; font-weight: 600; }
+    .panel { fill: #1c222a; stroke: #3a4656; }
+    .control { fill: #161b22; stroke: #445264; }
+    .primary { fill: #1c63a6; stroke: #6298c8; }
+    .line { stroke: #3a4656; }
+    .icon { fill: none; stroke: #b9c7d8; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <rect width="1440" height="900" fill="#131820"/>
+  <text x="100" y="88" class="heading">同一工作区并行运行任务</text>
+  <text x="100" y="120" class="muted">从任务主页查看各项进度，进入详情控制对应任务</text>
+
+  <g id="home-320">
+    <rect x="100" y="158" width="320" height="615" rx="10" class="panel"/>
+    <text x="116" y="185" class="small label">DUALMIND</text>
+    <path d="M100 201H420" class="line"/>
+    <text x="116" y="236" class="panel-title">任务</text>
+    <text x="116" y="263" class="mono muted">atlas</text>
+    <rect x="320" y="219" width="84" height="34" rx="5" class="primary"/>
+    <text x="362" y="241" class="button-label" text-anchor="middle">新建任务</text>
+    <text x="116" y="301" class="small muted">2 项执行中 · 1 项已暂停 · 1 项待执行</text>
+    <path d="M116 321H404" class="line"/>
+
+    <rect x="114" y="337" width="292" height="73" rx="6" fill="#20364c" stroke="#75acd7"/>
+    <text x="128" y="364" class="label">修复导入警告</text>
+    <text x="128" y="390" class="mono muted">fix/import-warnings</text>
+    <circle cx="331" cy="359" r="3" fill="#79c6ef"/>
+    <text x="342" y="364" class="small active">实施中</text>
+
+    <path d="M116 499H404M116 579H404M116 659H404" class="line"/>
+    <text x="128" y="451" class="label">补齐配置测试</text>
+    <text x="128" y="477" class="mono muted">dualmind/config-tests-71d6d040</text>
+    <circle cx="331" cy="446" r="3" fill="#79c6ef"/>
+    <text x="342" y="451" class="small active">审查中</text>
+
+    <text x="128" y="531" class="label">整理错误提示</text>
+    <text x="128" y="557" class="mono muted">main</text>
+    <circle cx="331" cy="526" r="3" fill="#ecc378"/>
+    <text x="342" y="531" class="small paused">已暂停</text>
+
+    <text x="128" y="611" class="label">更新快速入门</text>
+    <text x="128" y="637" class="mono muted">docs/quickstart</text>
+    <text x="342" y="611" class="small muted">待执行</text>
+    <path d="M2 4h12M6 4V2h4v2M4 4l.7 10h6.6L12 4M6.5 7v4m3-4v4" class="icon" transform="translate(383 378)"/>
+    <path d="M2 4h12M6 4V2h4v2M4 4l.7 10h6.6L12 4M6.5 7v4m3-4v4" class="icon" transform="translate(383 465)"/>
+    <path d="M2 4h12M6 4V2h4v2M4 4l.7 10h6.6L12 4M6.5 7v4m3-4v4" class="icon" transform="translate(383 545)"/>
+    <path d="M2 4h12M6 4V2h4v2M4 4l.7 10h6.6L12 4M6.5 7v4m3-4v4" class="icon" transform="translate(383 625)"/>
+  </g>
+
+  <g id="task-detail-480">
+    <rect x="520" y="158" width="480" height="615" rx="10" class="panel"/>
+    <text x="540" y="185" class="small label">DUALMIND</text>
+    <path d="M520 201H1000" class="line"/>
+    <path d="m546 214-5 5 5 5m-5-5h12" class="icon"/>
+    <text x="560" y="224" class="small muted">任务</text>
+    <text x="540" y="263" class="panel-title">修复导入警告</text>
+    <circle cx="544" cy="288" r="3" fill="#79c6ef"/>
+    <text x="556" y="293" class="active">Worker 实施中 · 第 1 轮</text>
+    <rect x="844" y="263" width="60" height="33" rx="5" class="control"/>
+    <text x="874" y="285" text-anchor="middle">暂停</text>
+    <rect x="913" y="263" width="67" height="33" rx="5" class="control"/>
+    <text x="946.5" y="285" text-anchor="middle">停止</text>
+    <path d="M540 315H980" class="line"/>
+    <text x="540" y="343" class="mono">fix/import-warnings</text>
+    <text x="980" y="343" class="small muted" text-anchor="end">独立工作目录</text>
+    <path d="M540 362H980" class="line"/>
+
+    <text x="540" y="397" class="label">Reviewer</text>
+    <text x="540" y="423" class="muted">保留已成功解析的记录，按原始行号整理警告。</text>
+    <text x="540" y="473" class="label">Worker</text>
+    <text x="540" y="499">已整理导入结果，正在验证部分失败的输入。</text>
+    <rect x="540" y="519" width="440" height="45" rx="5" fill="#1e2e40"/>
+    <path d="m553 536 5 5-5 5m9 0h7" class="icon"/>
+    <text x="581" y="547" class="mono active">npm test -- import</text>
+    <text x="967" y="547" class="small active" text-anchor="end">执行中</text>
+
+    <rect x="540" y="674" width="440" height="74" rx="6" class="control"/>
+    <text x="554" y="702" class="muted">给此任务发送消息</text>
+    <rect x="918" y="707" width="49" height="29" rx="5" fill="#263344"/>
+    <text x="942.5" y="726" text-anchor="middle" class="small muted">发送</text>
+  </g>
+
+  <g id="home-240">
+    <rect x="1100" y="158" width="240" height="615" rx="10" class="panel"/>
+    <text x="1114" y="185" class="small label">DUALMIND</text>
+    <path d="M1100 201H1340" class="line"/>
+    <text x="1114" y="236" class="panel-title">Tasks</text>
+    <text x="1114" y="263" class="mono muted">atlas</text>
+    <rect x="1244" y="219" width="82" height="34" rx="5" class="primary"/>
+    <text x="1285" y="241" class="button-label small" text-anchor="middle">New task</text>
+    <text x="1114" y="296" class="small muted">2 running · 1 paused · 1 pending</text>
+    <path d="M1114 321H1326" class="line"/>
+
+    <rect x="1113" y="337" width="214" height="73" rx="6" fill="#20364c" stroke="#75acd7"/>
+    <text x="1123" y="364" class="label">Fix import warnings</text>
+    <text x="1123" y="390" class="mono muted">fix/import-warnings</text>
+    <text x="1316" y="363" class="small active" text-anchor="end">Working</text>
+
+    <path d="M1114 499H1326M1114 579H1326M1114 659H1326" class="line"/>
+    <text x="1123" y="451" class="label">Add config tests</text>
+    <text x="1123" y="477" class="mono muted">dualmind/config-tests…</text>
+    <text x="1316" y="450" class="small active" text-anchor="end">Reviewing</text>
+
+    <text x="1123" y="531" class="label">Polish error copy</text>
+    <text x="1123" y="557" class="mono muted">main</text>
+    <text x="1316" y="530" class="small paused" text-anchor="end">Paused</text>
+
+    <text x="1123" y="611" class="label">Update quickstart</text>
+    <text x="1123" y="637" class="mono muted">docs/quickstart</text>
+    <text x="1316" y="610" class="small muted" text-anchor="end">Pending</text>
+    <path d="M2 4h12M6 4V2h4v2M4 4l.7 10h6.6L12 4M6.5 7v4m3-4v4" class="icon" transform="translate(1306 378)"/>
+    <path d="M2 4h12M6 4V2h4v2M4 4l.7 10h6.6L12 4M6.5 7v4m3-4v4" class="icon" transform="translate(1306 465)"/>
+    <path d="M2 4h12M6 4V2h4v2M4 4l.7 10h6.6L12 4M6.5 7v4m3-4v4" class="icon" transform="translate(1306 545)"/>
+    <path d="M2 4h12M6 4V2h4v2M4 4l.7 10h6.6L12 4M6.5 7v4m3-4v4" class="icon" transform="translate(1306 625)"/>
+  </g>
+
+  <text x="260" y="810" text-anchor="middle" class="small muted">任务主页 · 320 px</text>
+  <text x="760" y="810" text-anchor="middle" class="small muted">任务详情 · 480 px</text>
+  <text x="1220" y="810" text-anchor="middle" class="small muted">Task home · 240 px</text>
+</svg>

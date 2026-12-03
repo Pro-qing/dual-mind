@@ -6,7 +6,7 @@
 
 **Current capabilities:** [worktrees, context summaries and artifact operations](./task-lifecycle.md), together with [tool-error handling](./tool-errors.md), were introduced in 0.0.6 with host and frontend support. [Scenes 30–34](./task-lifecycle-proposal.md) and [scenes 35–37](./tool-errors-proposal.md) retain their original approval and implementation records.
 
-**Source version 0.1.8 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.1.8.md)
+**Source version 0.2.0 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.2.0.md)
 
 ## Page navigation and structured errors
 
@@ -84,7 +84,7 @@ Discovery establishes access to the model-list endpoint only. Unsupported endpoi
 
 ## Execution in the development branch
 
-The host execution service owns one active run per workspace, independently of the Webview lifetime. It snapshots task/model/role/command configuration, uses the Git task workspace service, obtains a Reviewer plan and drives Reviewer plan → Worker implementation/verification → Reviewer acceptance rounds. Pair-style review uses pass/fail, risk, confidence, issues, evidence and next steps. The host validates `submit_review`. Finishing requires `pass + finish`, confidence ≥ 0.8 and no next plan. The host verifies the reviewed artifact fingerprint and checks for pending feedback before accepting the result. Criterion coverage and command IDs inform the Reviewer. Start, pause, continue, stop, restart and paused feedback are separate operations from local settings persistence.
+The host execution service manages active runs by task independently of the Webview lifetime. Each run snapshots task, connection and command settings. Reviewer plans, Worker implements and verifies, then Reviewer accepts or requests another round. Acceptance verifies the reviewed fingerprint and pending feedback. Start, pause, resume, stop and feedback route to the task and run IDs.
 
 `src/providers/inference.ts` adapts streaming Chat Completions, Responses and Anthropic Messages with independent role histories and validated tool batches. Command Code uses the compatibility protocol with capability-aware model discovery. Reviewer planning, answering and review receive read-only file/record tools; only Worker receives mutating and shell-command tools. Saved command presets retain literal argv. Shell selection, per-run login environment capture and process cleanup are separate modules; see [Shell execution](./shell-execution.md).
 
@@ -116,7 +116,7 @@ File tools enforce a role boundary; shell execution is not an OS sandbox. Review
 
 ## Task Git strategies
 
-Tasks optionally select managed (default), current, or an existing local branch. Managed tasks own an external worktree; direct tasks use the trusted opened repository. Strategies lock when preparation intent is registered. Current mode resolves the branch at start/restart; specified mode keeps its saved branch name. Direct start/restart requires cleanliness and freezes the target HEAD as baseline. Chat continuation uses the existing binding, retains uncommitted artifacts and obtains fresh evidence without preparing again or switching branches. Preparation is serialized per repository; branch switching disables guessing, overwrite-ignore, hooks and filters, and preserves worktree occupancy checks.
+Tasks can select a dedicated or custom independent checkout, the current checkout or an existing local branch. An independent checkout can pin a full local commit ID. In-place preparation captures actual repository heads and staged and working-file fingerprints. Confirmed switches still preflight cleanliness and occupancy. The extension shares checkout and Git ref claims across local windows, with ownership tied to the run and process identity.
 
 Run summaries retain the Git binding, including strategy, directory, base commit, execution HEADs and recursive repository identities. Role interfaces and command boundaries verify that binding. Managed baseline reuse remains compatible with old registrations; old absent strategy fields mean managed. No storage version change or bulk migration is needed. The readonly binding lookup used by preview/Explorer never invokes preparation or switches branches. Reviewer permissions and role histories are unaffected. Directories are not OS sandboxes; external changes during an operation cannot be made atomic with arbitrary user processes.
 
@@ -130,7 +130,7 @@ The host records actual command arguments, relative task directory, plan version
 
 Reading review requires a reason for no command and concrete findings. Command-free tasks can complete independently. Commands require no systemd/cgroup probe and receive no memory or swap quota from the extension. Directory resolution rejects absolute paths, traversal and symlinks, but commands run with the user's permissions and this is not an OS sandbox. Phases have no cumulative model/tool call limit; command and error evidence retains output, history and redaction limits. Revisions retain acceptance IDs and verification methods to avoid silently weakening acceptance.
 
-Cancellation, timeout, output overflow and parent exit all trigger process cleanup before the final fingerprint. Linux/macOS use process groups; Windows uses process ancestry, creation times and system tree termination. Unconfirmed cleanup blocks new runs. Limits and tracking boundaries are documented in [Shell execution](./shell-execution.md#lifecycle-and-validation).
+Cancellation, timeout, output overflow and parent exit all trigger process cleanup before the final fingerprint. Linux/macOS use process groups; Windows uses process ancestry, creation times and system tree termination. Unconfirmed cleanup retains the affected task’s resource claims. Limits and tracking boundaries are documented in [Shell execution](./shell-execution.md#lifecycle-and-validation).
 
 ## Continuing conversation and execution boundaries
 
@@ -185,4 +185,4 @@ Preparation and recovery identify local Python 2.7/3 and common project environm
 
 Titles, editing and run controls share a compact area and wrap in narrow sidebars. Context and artifacts sit side by side, initially closed; opening either closes the other and clicking it again closes both. Switching preserves internal state. VS Code theme variables drive backgrounds and controls, including live light, dark and high-contrast changes.
 
-Chat and evidence group by `userRequestId`, with separate Reviewer, Worker and system folds; equal text never merges distinct requests. Initial runs use `initial:<runId>` and their saved requirements snapshot. Older events without request IDs belong to Earlier records. The current or latest request starts open and historical groups closed; expand/collapse-all and manual choices are saved separately per task and surface. Counts describe loaded records; Handled does not mean acceptance passed. Original requirements and errors remain readable, with pagination, reading anchors, persistent composer and recovery notices retained.
+Chat and evidence group by `userRequestId`, then by host-projected `turnId`. Distinct phases and revision rounds create distinct folds. Continuations of a saved turn retain its ID. Old logs infer consecutive role and round groups from the history before pagination.

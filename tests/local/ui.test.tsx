@@ -843,7 +843,7 @@ for (const locale of ['en', 'zh-CN'] as const) {
       target: { value: 'feature' },
     });
     rtl.fireEvent.click(ui.getByRole('button', { name: tr('refreshBranches') }));
-    await rtl.waitFor(() => assert.equal(queries, 3));
+    await rtl.waitFor(() => assert.equal(queries, 2));
     rtl.fireEvent.change(ui.getByLabelText(new RegExp(tr('taskName'))), {
       target: { value: 'Branch draft' },
     });
@@ -1045,7 +1045,9 @@ test('operation failures and historical errors reformat when the user changes la
   click('Cancel');
   click('Settings');
   rtl.fireEvent.change(rtl.screen.getByLabelText('Language'), { target: { value: 'zh-CN' } });
-  await rtl.screen.findByText(/Git 不可用/);
+  await rtl.waitFor(() =>
+    assert.match(document.querySelector('.toast-error')?.textContent ?? '', /Git 不可用/),
+  );
   rtl.cleanup();
   const snapshot = await f.store.snapshot();
   const run: RunSummary = {
@@ -2146,8 +2148,7 @@ test('legacy, exhausted, unconfirmed-process, missing-configuration and other-ta
   assert.ok(rtl.screen.getByText(/No command will run until cleanup is confirmed/));
   h.state.runs.unshift({ ...h.run, id: 'other', taskId: 'other-task', status: 'worker' });
   await h.update();
-  assert.equal(resume().disabled, true);
-  assert.ok(rtl.screen.getAllByText(t('en', 'otherTaskActive')).length);
+  assert.equal(resume().disabled, false, 'An unrelated active task does not disable recovery');
   h.state.runs.shift();
   h.snapshot.connections[0].hasKey = false;
   h.ui.rerender(

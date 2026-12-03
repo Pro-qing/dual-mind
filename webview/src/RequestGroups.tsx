@@ -7,6 +7,7 @@ import {
   earlierRequest,
   failedRecord,
   groupRequests,
+  groupTurns,
   recordRole,
   type GroupRecord,
 } from './requestGrouping';
@@ -41,15 +42,19 @@ export function RequestGroups<T extends GroupRecord>({
       defaults.current.set(group.id, group.id === defaultId);
     }
   }
-  const changed = (kind: 'requests' | 'roles', id: string, open: boolean) => {
+  const changed = (kind: 'requests' | 'turns', id: string, open: boolean) => {
     onChange({ ...preferences, [kind]: { ...preferences?.[kind], [id]: open } });
   };
   const all = (open: boolean) => {
-    const next = { requests: { ...preferences?.requests }, roles: { ...preferences?.roles } };
+    const next = {
+      ...preferences,
+      requests: { ...preferences?.requests },
+      turns: { ...preferences?.turns },
+    };
     for (const group of groups) {
       next.requests[group.id] = open;
-      for (const role of ['reviewer', 'worker', 'system']) {
-        next.roles[JSON.stringify([group.id, role])] = open;
+      for (const turn of groupTurns(group)) {
+        next.turns[turn.id] = open;
       }
     }
     onChange(next);
@@ -144,27 +149,42 @@ export function RequestGroups<T extends GroupRecord>({
                     {renderItem(item)}
                   </Fragment>
                 ))}
-              {(['reviewer', 'worker', 'system'] as const).map((role) => {
-                const records = group.items.filter((item) => recordRole(item) === role);
-                if (!records.length) {
-                  return null;
-                }
-                const key = JSON.stringify([group.id, role]);
-                const expanded = preferences?.roles?.[key] ?? true;
-                const roleId = `${contentId}-${role}`;
+              {groupTurns(group).map(({ id, role, records, legacy }, turnIndex) => {
+                const expanded =
+                  preferences?.turns?.[id] ??
+                  (legacy ? preferences?.roles?.[JSON.stringify([group.id, role])] : undefined) ??
+                  true;
+                const roleId = `${contentId}-${turnIndex}`;
                 const failures = records.filter(failedRecord).length;
+                const first = records[0];
+                const phase = first.turnPhase;
+                const label =
+                  phase === 'planning'
+                    ? tr('turnPlanning')
+                    : phase === 'checking'
+                      ? tr('turnChecking')
+                      : phase === 'preparing'
+                        ? tr('turnPreparing')
+                        : phase === 'recovering'
+                          ? tr('turnRecovering')
+                          : first.round
+                            ? `${tr('chatRound')} ${first.round}`
+                            : undefined;
                 return (
-                  <section key={role} className={`request-role ${role}`}>
+                  <section key={id} className={`request-role ${role}`} data-turn-id={id}>
                     <button
                       className="request-role-heading"
                       aria-expanded={expanded}
                       aria-controls={roleId}
-                      onClick={() => changed('roles', key, !expanded)}
+                      onClick={() => changed('turns', id, !expanded)}
                     >
                       <span className="group-chevron" data-open={expanded}>
                         <Icon name="arrow" />
                       </span>
-                      <strong>{tr(role === 'system' ? 'chatSystem' : role)}</strong>
+                      <strong>
+                        {tr(role === 'system' ? 'chatSystem' : role)}
+                        {label && ` · ${label}`}
+                      </strong>
                       <span>
                         {records.length} {tr('requestRecords')}
                       </span>

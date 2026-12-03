@@ -63,6 +63,7 @@ export const artifactPageSize = 200;
 export interface RepositoryChange {
   path: string;
   status: string;
+  origin?: 'existing' | 'new' | 'modified' | 'restored';
   gitlink?: boolean;
   before?: string;
   after?: string;

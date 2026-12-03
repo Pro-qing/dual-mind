@@ -12,16 +12,35 @@ import {
   type RunEvent,
   type Agent,
   type ExecutionDetail,
+  type TurnReference,
 } from '../shared/execution';
 import type { ExecutionRuntime } from './runtime';
 import type { Active } from './runtimeTypes';
-export function projection(this: ExecutionRuntime, detail: ExecutionDetail, round: number) {
+
+export function enterConversationTurn(a: Active, phase: NonNullable<TurnReference['turnPhase']>) {
+  const key = JSON.stringify([phase, a.userRequestId, a.summary.round, a.summary.plan?.version]);
+  if (a.recovery.conversationTurn?.key !== key) {
+    a.recovery.conversationTurn = { key, turnId: randomUUID(), turnPhase: phase };
+  }
+}
+
+export function conversationTurn(a: Active): TurnReference {
+  const turn = a.systemTurn ?? a.recovery.conversationTurn;
+  return turn ? { turnId: turn.turnId, turnPhase: turn.turnPhase } : {};
+}
+export function projection(
+  this: ExecutionRuntime,
+  detail: ExecutionDetail,
+  round: number,
+  turnId?: string,
+) {
+  const turn = turnId && !turnId.startsWith('legacy:') ? `:${turnId}` : '';
   return detail.type === 'plan'
     ? `plan:${detail.plan.version}`
     : detail.type === 'submission'
-      ? `submission:${round}:${detail.submission.planVersion}`
+      ? `submission:${round}:${detail.submission.planVersion}${turn}`
       : detail.type === 'review'
-        ? `review:${round}:${detail.review.planVersion}`
+        ? `review:${round}:${detail.review.planVersion}${turn}`
         : `command:${detail.command.id}`;
 }
 export function cleanError(this: ExecutionRuntime, a: Active, error: unknown): AppError {
@@ -63,12 +82,14 @@ export function emit(
   detail?: ExecutionDetail,
   round = a.summary.round,
   tool?: ToolOutcome,
+  turn = conversationTurn(a),
+  userRequestId = a.userRequestId,
 ): Promise<void> {
-  if (this.active !== a || a.generation !== a.recovery.generation) {
+  if (this.active.get(a.summary.taskId) !== a || a.generation !== a.recovery.generation) {
     throw new OperationError('inactiveExecution');
   }
   if (detail) {
-    const key = this.projection(detail, round);
+    const key = this.projection(detail, round, turn.turnId);
     if (a.projected.has(key)) {
       return Promise.resolve();
     }
@@ -96,7 +117,9 @@ export function emit(
       text: text.slice(at, at + 12000),
       agent,
       requestId,
-      ...(a.userRequestId ? { userRequestId: a.userRequestId } : {}),
+      turnId: turn.turnId,
+      turnPhase: turn.turnPhase,
+      ...(userRequestId ? { userRequestId } : {}),
       time: new Date().toISOString(),
       ...(cleanFault ? { fault: cleanFault } : {}),
       ...(tool ? { tool } : {}),
@@ -117,7 +140,7 @@ export function beginActivity(
   a: Active,
   value: Omit<ExecutionActivity, 'id' | 'taskId' | 'runId' | 'startedAt'>,
 ) {
-  if (this.active !== a || a.controller.signal.aborted) {
+  if (this.active.get(a.summary.taskId) !== a || a.controller.signal.aborted) {
     return undefined;
   }
   const activity: ExecutionActivity = {

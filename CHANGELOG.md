@@ -2,6 +2,12 @@
 
 [简体中文](./CHANGELOG.zh.md) · [Project home](./README.md)
 
+## 0.2.0 — Branch selection, parallel tasks and conversation turns (locally prepared, 2026-12-03)
+
+- Continue on the current checkout with staged, unstaged and untracked work intact. Create a custom or DualMind branch from the current HEAD, a local branch or a specific commit.
+- Run tasks independently in the same workspace when their checkouts and Git refs permit it. Conflict details identify the task holding the checkout or branch.
+- Group Reviewer, Worker and system activity in chronological turns. Rework opens new folds, and recovery resumes the saved turn. [Version notes](./docs/en/release-notes-0.2.0.md)
+
 ## 0.1.8 — Git worktrees and recursive submodules (locally prepared, 2026-12-03)
 
 - Run tasks from linked worktrees, submodule roots or detached HEAD. Dedicated tasks check out recursive submodules at the commits recorded in the selected baseline.

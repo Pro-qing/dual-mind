@@ -1073,6 +1073,17 @@ for (const flip of [false, true]) {
     ).conversation!.messages;
     assert.ok(publicMessages.some((m) => m.kind === 'process' && m.role === 'worker'));
     assert.ok(publicMessages.some((m) => m.kind === 'process' && m.role === 'reviewer'));
+    const phases = publicMessages.filter((message) =>
+      ['plan', 'submission', 'review'].includes(message.kind),
+    );
+    assert.deepEqual(
+      phases.map((message) => message.kind),
+      ['plan', 'submission', 'review', 'plan', 'submission', 'review'],
+    );
+    assert.ok(phases.every((message) => message.turnId));
+    assert.equal(phases[2].turnId, phases[3].turnId);
+    assert.notEqual(phases[1].turnId, phases[4].turnId);
+    assert.notEqual(phases[2].turnId, phases[5].turnId);
     assert.ok(!JSON.stringify(publicMessages).includes('PRIVATE_PROTOCOL'));
     assert.ok(!JSON.stringify(publicMessages).includes('test-secret'));
 
@@ -1131,7 +1142,9 @@ test('pauses at operation boundaries, locks inputs, accepts feedback and stops w
   await h.service.request({ kind: 'start', taskId: h.task.id });
   const run = h.service.snapshot().runs[0];
   await waitUntil(h.hasRequest);
-  await assert.rejects(h.service.request({ kind: 'start', taskId: h.task.id }), /one task/);
+  await assert.rejects(h.service.request({ kind: 'start', taskId: h.task.id }), {
+    code: 'singleExecution',
+  });
   await assert.rejects(
     h.f.store.dispatch({ kind: 'task.save', id: h.task.id, input: taskInput() }),
     { code: 'executionLocked' },
@@ -1277,7 +1290,7 @@ test('checks cannot certify an artifact version that changes during command exec
   await h.service.request({ kind: 'stop', runId: run.id });
 });
 
-test('direct execution runs checks in source, keeps readonly preview separate and blocks dirty restart', async (t) => {
+test('direct execution runs checks in source, keeps readonly preview separate and reloads the dirty baseline on restart', async (t) => {
   const h = await setup(t, { git: { mode: 'current' }, fixedInitially: true });
   const original = await h.git.checked(['worktree', 'list', '--porcelain'], h.repo);
   await h.service.request({ kind: 'start', taskId: h.task.id });
@@ -1300,8 +1313,8 @@ test('direct execution runs checks in source, keeps readonly preview separate an
   assert.equal(await h.git.checked(['worktree', 'list', '--porcelain'], h.repo), original);
   await h.service.request({ kind: 'restart', taskId: h.task.id });
   await waitUntil(() => terminalStatuses.includes(h.records.runs[0].status));
-  assert.equal(h.records.runs[0].status, 'failed');
-  assert.equal(h.records.runs[0].fault?.code, 'dirtyRepository');
+  assert.equal(h.records.runs[0].status, 'completed', h.records.runs[0].error);
+  assert.equal(h.records.runs[0].git?.startingChanges?.[''][0]?.[0], 'file.txt');
   await h.git.checked(['branch', 'another'], h.repo);
   await h.git.checked(['switch', 'another'], h.repo);
   await assert.rejects(h.service.preview(first.id), { code: 'workspaceChanged' });
@@ -3135,3 +3148,38 @@ for (const flip of [false, true]) {
     assert.equal(background?.fault?.code, 'commandBackgroundIncomplete');
   });
 }
+
+test('independent tasks run together and stop by run, while a second direct task sees its owner', async (t) => {
+  const h = await setup(t, { readingOnly: true, slow: true });
+  const another = async (name: string, git: import('../../src/shared/model').GitStrategy) => {
+    return (await h.f.store.dispatch({
+      kind: 'task.save',
+      input: taskInput({
+        name,
+        git,
+        worker: h.task.worker,
+        reviewer: h.task.reviewer,
+      }),
+    }))!;
+  };
+  const isolated = await another('Second isolated task', { mode: 'managed' });
+  const direct = await another('Current checkout task', { mode: 'current' });
+  const conflict = await another('Second direct task', { mode: 'current' });
+  for (const taskId of [h.task.id, isolated, direct]) {
+    await h.service.request({ kind: 'start', taskId });
+  }
+  const current = (id: string) => h.service.snapshot().runs.find((run) => run.taskId === id);
+  await waitUntil(() => h.service.snapshot().activities.length === 3);
+  assert.equal(new Set([h.task.id, isolated, direct].map((id) => current(id)!.directory)).size, 3);
+  await h.service.request({ kind: 'start', taskId: conflict });
+  await waitUntil(() => current(conflict)?.status === 'failed');
+  assert.equal(current(conflict)?.fault?.code, 'workspaceOccupied');
+  assert.equal(current(conflict)?.fault?.params?.task, 'Current checkout task');
+  await h.service.request({ kind: 'stop', runId: current(direct)!.id });
+  assert.equal(current(direct)?.status, 'stopped');
+  assert.equal(current(h.task.id)?.status, 'planning');
+  assert.equal(current(isolated)?.status, 'planning');
+  await h.service.request({ kind: 'restart', taskId: conflict });
+  await waitUntil(() => current(conflict)?.status === 'planning');
+  assert.equal(current(conflict)?.directory, h.repo);
+});

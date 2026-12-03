@@ -269,7 +269,11 @@ export function ExecutionControls({
   const configured = Boolean(task && !missing.length);
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
-  const active = execution.runs.find((item) => !terminalStatuses.includes(item.status));
+  const active = execution.runs.find(
+    (item) => item.taskId === taskId && !terminalStatuses.includes(item.status),
+  );
+  const preparing = execution.startingTaskIds?.includes(taskId);
+  const gitBusy = execution.gitOperationTaskIds?.includes(taskId);
   const running = run && !terminalStatuses.includes(run.status);
   const latest = execution.runs.find((item) => item.taskId === taskId);
   const resumable = canResume(run, latest?.id, active?.id);
@@ -299,7 +303,13 @@ export function ExecutionControls({
             {(run?.status === 'paused' || awaitingRecovery || recovering) && (
               <button
                 className={resumable || recovering ? 'primary' : undefined}
-                disabled={busy || !resumable || (run?.status !== 'paused' && !configured)}
+                disabled={
+                  busy ||
+                  preparing ||
+                  gitBusy ||
+                  !resumable ||
+                  (run?.status !== 'paused' && !configured)
+                }
                 aria-describedby={
                   awaitingRecovery || recovering ? recoveryNoticeId(taskId) : undefined
                 }
@@ -312,10 +322,16 @@ export function ExecutionControls({
             {!running && (
               <button
                 className={resumable || recovering ? undefined : 'primary'}
-                disabled={busy || Boolean(active) || !configured}
+                disabled={busy || preparing || gitBusy || Boolean(active) || !configured}
                 onClick={() => call({ kind: run ? 'restart' : 'start', taskId })}
               >
-                {tr(run ? 'restartRun' : 'start')}
+                {tr(
+                  run?.fault?.code === 'workspaceOccupied' && !run.git
+                    ? 'gitRetryStart'
+                    : run
+                      ? 'restartRun'
+                      : 'start',
+                )}
               </button>
             )}
             {running && run.status !== 'paused' && (
@@ -367,7 +383,6 @@ export function ExecutionControls({
               )}
             </div>
           )}
-          {active && active.taskId !== taskId && <p className="hint">{tr('otherTaskActive')}</p>}
           {!awaitingRecovery && (run?.fault || run?.error) && (
             <ErrorNotice
               error={toAppError(run.fault || run.error, 'legacyExecution')}

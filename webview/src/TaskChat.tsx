@@ -1,5 +1,5 @@
 import { RequestGroups } from './RequestGroups';
-import { mergeRequests } from './requestGrouping';
+import { mergeRequests, recordRole, turnKey } from './requestGrouping';
 import type { RequestSummary } from '../../src/shared/execution';
 import { RecoveryNotice } from './Recovery';
 import { ChatCard, ChatIconButton } from './ChatCard';
@@ -387,12 +387,41 @@ export function TaskChat({
   }, [panelOpen, preview, loadEvidence, visible]);
   useEffect(() => {
     if (locate && panelOpen && events.length) {
-      panel.current
-        ?.querySelector<HTMLElement>('.evidence-record:last-child')
-        ?.scrollIntoView?.({ block: 'nearest' });
+      const target = [...events]
+        .reverse()
+        .find(
+          (event) =>
+            (!scope.runId || event.runId === scope.runId) &&
+            (scope.through === undefined || event.sequence <= scope.through),
+        );
+      if (!target) {
+        return;
+      }
+      const id = target.userRequestId ?? 'legacy';
+      const evidenceId = eventId(target);
+      const record = [
+        ...(panel.current?.querySelectorAll<HTMLElement>('[data-evidence-id]') ?? []),
+      ].find((entry) => entry.dataset.evidenceId === evidenceId);
+      const key =
+        record?.closest<HTMLElement>('[data-turn-id]')?.dataset.turnId ?? turnKey(id, target);
+      const current = viewRef.current;
+      if (scope.runId && scope.through !== undefined) {
+        updateView({
+          evidenceGroups: {
+            ...current.evidenceGroups,
+            requests: { ...current.evidenceGroups?.requests, [id]: true },
+            turns: { ...current.evidenceGroups?.turns, [key]: true },
+          },
+          expandedEvidence: toggleId(current.expandedEvidence, evidenceId, true),
+          minimizedEvidence: toggleId(current.minimizedEvidence, evidenceId, false),
+        });
+      }
+      window.requestAnimationFrame(() => {
+        record?.scrollIntoView?.({ block: 'nearest' });
+      });
       setLocate(0);
     }
-  }, [locate, events, panelOpen]);
+  }, [locate, events, panelOpen, scope, updateView]);
   useEffect(() => {
     if (!visible || !panelOpen || !narrow) {
       return;
@@ -457,11 +486,18 @@ export function TaskChat({
     }
     if (message) {
       const id = message.userRequestId ?? 'legacy';
-      const role = message.role === 'user' ? 'reviewer' : message.role;
       updateView({
         evidenceGroups: {
+          ...view.evidenceGroups,
           requests: { ...view.evidenceGroups?.requests, [id]: true },
-          roles: { ...view.evidenceGroups?.roles, [JSON.stringify([id, role])]: true },
+          ...(message.turnId
+            ? { turns: { ...view.evidenceGroups?.turns, [turnKey(id, message)]: true } }
+            : {
+                roles: {
+                  ...view.evidenceGroups?.roles,
+                  [JSON.stringify([id, recordRole(message)])]: true,
+                },
+              }),
         },
       });
     }
@@ -653,7 +689,9 @@ export function TaskChat({
               ) : null
             }
             activeRequestId={
-              execution.activity?.taskId === task.id ? execution.activity.userRequestId : undefined
+              (execution.activities ?? (execution.activity ? [execution.activity] : [])).find(
+                (entry) => entry.taskId === task.id,
+              )?.userRequestId
             }
             preferences={view.conversationGroups}
             onChange={(conversationGroups) => {
@@ -929,7 +967,9 @@ export function TaskChat({
             items={events}
             requests={evidenceRequests}
             activeRequestId={
-              execution.activity?.taskId === task.id ? execution.activity.userRequestId : undefined
+              (execution.activities ?? (execution.activity ? [execution.activity] : [])).find(
+                (entry) => entry.taskId === task.id,
+              )?.userRequestId
             }
             preferences={view.evidenceGroups}
             onChange={(evidenceGroups) => updateView({ evidenceGroups })}
@@ -942,7 +982,12 @@ export function TaskChat({
                   e.kind === 'error' ||
                   (e.detail?.type === 'command' && !e.detail.command.ok);
               return (
-                <div className="evidence-item" key={id} data-minimized={minimized}>
+                <div
+                  className="evidence-item"
+                  key={id}
+                  data-minimized={minimized}
+                  data-evidence-id={id}
+                >
                   <details
                     className="evidence-record"
                     open={expanded.has(id)}
@@ -966,7 +1011,8 @@ export function TaskChat({
                         }
                       }}
                     >
-                      {e.agent ? tr(e.agent) : tr('chatSystem')} ·{' '}
+                      {recordRole(e) === 'system' ? tr('chatSystem') : tr(e.agent ?? 'chatSystem')}{' '}
+                      ·{' '}
                       {e.detail?.type === 'command'
                         ? e.detail.command.name
                         : tr(

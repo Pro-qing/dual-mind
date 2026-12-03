@@ -6,7 +6,7 @@
 
 **Current capabilities:** [worktrees, context summaries and artifact operations](./task-lifecycle.md), together with [tool-error handling](./tool-errors.md), were introduced in 0.0.6 with host and frontend support. [Scenes 30–34](./task-lifecycle-proposal.md) and [scenes 35–37](./tool-errors-proposal.md) retain their original approval and implementation records.
 
-**Source version 0.1.8 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.1.8.md)
+**Source version 0.2.0 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.2.0.md)
 
 ## Home, task detail, and errors
 
@@ -33,6 +33,17 @@ code --install-extension Pro-qing.dual-mind
 If you installed the old development identity, follow the Preview 1 switching instructions below before opening the new workbench.
 
 The Preview label identifies this extension's early development stage. It uses the regular Marketplace channel; selecting a pre-release channel is not required. Future published updates under the same ID will use higher extension versions and can be installed through VS Code's normal extension update flow. GitHub releases retain the corresponding VSIX and checksum.
+
+## Install the local 0.2.0 package
+
+From the project root, verify the checksum and install the VSIX.
+
+```bash
+(cd release && sha256sum --check dual-mind-0.2.0.vsix.sha256) &&
+  code --install-extension ./release/dual-mind-0.2.0.vsix
+```
+
+In VS Code, **Extensions: Install from VSIX...** also accepts the verified file. [Version notes](./release-notes-0.2.0.md)
 
 ## Install the local 0.1.8 package
 
@@ -143,7 +154,7 @@ Ordinary forms keep their values when changing the language selector. If role in
 
 ## Current limitations
 
-Development builds run one task per workspace in a dedicated worktree or on a selected local branch. They support streaming, checks, review and execution controls. Examples remain isolated read-only content.
+Development builds support parallel tasks, with separate pause, resume and stop controls. Tasks can use separate checkouts. When a task needs an occupied directory or Git ref, the workbench shows its owner. Retry from the task detail after release. Examples remain isolated read-only content.
 
 If commands disappear after updating, confirm `Pro-qing.dual-mind` is enabled and reload the window.
 
@@ -162,7 +173,7 @@ Use **Open Task Artifacts** in the diff editor toolbar to return to the correspo
 Open the workbench from the **DualMind activity-bar icon** and create a task. Creation opens its detail page in the pending state. For a new task, **Start** begins the first model request and execution.
 
 1. Select independent connections/models for Worker and Reviewer. Connections support OpenAI-compatible or Command Code providers and Chat Completions, Responses or Anthropic Messages protocols. Models must support streaming and tool calls; Command Code discovery filters declared endpoint capabilities without guessing from names.
-2. Open a trusted single-folder Git repository with a committed named branch. Direct mode requires a clean directory; managed mode permits source changes and does not copy them. Select a managed worktree, the current branch or an existing local branch.
+2. Open a trusted single-folder Git repository with a commit. Choose a dedicated branch, a new custom branch, the current branch or an existing local branch.
 3. Describe the requirements and press Start. **Reviewer first reads relevant project context, decomposes the request and issues an executable plan with acceptance criteria.** Initial planning does not consume an execution round.
 4. **Worker implements that plan**, prepares project dependencies as needed, changes files and selects concrete verification commands. No preparation/check configuration is required. Worker does not automatically install system toolchains.
 5. Worker submits artifacts, actual execution evidence and outstanding issues. **Reviewer inspects actual files, differences and recorded check output, then returns a Pair-style pass/fail judgment.** Check failures and missing criterion citations inform Reviewer. Reviewer uses read-only inspection tools. Finishing requires `pass + finish` in `submit_review`, confidence ≥ 0.8, no next plan, no pending feedback and the reviewed version of the artifacts. Reviewer uses `continue` to send Worker the next executable plan.
@@ -179,15 +190,15 @@ Pause takes effect at an operation boundary. Chat messages can be submitted whil
 
 Each command has a name, executable, arguments entered one per line and a 10–900 second timeout, default 180. For `npm run check`, enter program `npm` and argument lines `run` and `check`. The runner passes executable and arguments separately without implicit shell parsing. Disabling the switch retains saved values. Legacy nonempty configurations default enabled; empty ones default disabled. Settings changes affect subsequent runs.
 
-Commands run directly as the current user in the task directory or an ordinary subdirectory. They require neither user systemd nor cgroup v2; the extension sets no memory or swap quota. Timeout defaults to 180 seconds (10–900 allowed), with a 2 MiB output cap. Cancellation, timeout and excessive output terminate the command process group. Normal parent exit also cleans up remaining group members before the artifact fingerprint is recorded. Unconfirmed shutdown is reported and blocks new tasks in the current host. This is not an OS sandbox; background services that deliberately leave the process group are outside that cleanup boundary. API keys are not injected into command environments, and logs and handoffs are redacted. Managed worktrees do not copy ignored dependencies; Worker prepares project dependencies as needed. Missing programs or permissions produce bilingual errors with original details, without automatic system toolchain installation.
+Commands run directly as the current user in the task directory or an ordinary subdirectory. They require neither user systemd nor cgroup v2; the extension sets no memory or swap quota. Timeout defaults to 180 seconds (10–900 allowed), with a 2 MiB output cap. Cancellation, timeout and excessive output terminate the command process group. Normal parent exit also cleans up remaining group members before the artifact fingerprint is recorded. Unconfirmed shutdown is reported and retains the task’s checkout and Git ref claims. This is not an OS sandbox; background services that deliberately leave the process group are outside that cleanup boundary. API keys are not injected into command environments, and logs and handoffs are redacted. Managed worktrees do not copy ignored dependencies; Worker prepares project dependencies as needed. Missing programs or permissions produce bilingual errors with original details, without automatic system toolchain installation.
 
 ## Development branch selection (development builds)
 
-Open the root of a local Git repository, a linked worktree, or an initialized submodule. New tasks default to **Use a DualMind dedicated branch**. Select a local base branch or leave the default to use the current HEAD, including a detached HEAD. Refreshing branches and saving a task only read repository metadata. The first execution prepares the checkout.
+Open the root of a local Git repository, linked worktree or initialized submodule. A **DualMind dedicated branch** is the default. Choose **Create a custom branch** to name it yourself. Both independent checkout modes can start from the current HEAD, a local branch or a specific local commit. Choose a recent commit or enter a unique hash. Saving records the full commit ID. The first start prepares the checkout.
 
 Dedicated mode checks out the selected commit and each recursive gitlink at its recorded commit. It prefers the objects in initialized checkouts and local Git metadata. If an object is missing, DualMind shows the child path and full commit ID. It asks before fetching from the URL recorded at the base. A gitlink with no `.gitmodules` entry can use its local checkout or metadata.
 
-**Use the current branch** develops in the opened checkout. Each participating repository must be initialized, clean, and at its recorded pin. **Use a specified local branch** previews the repositories and commits before switching. DualMind checks local objects, worktree occupancy and file collisions. Children move to their target pins, using detached HEAD when a different commit is required. Use dedicated mode for a target with a different submodule layout. Preparation locks the strategy for that task.
+**Use the current branch** continues in the opened checkout with staged, unstaged and untracked files and the current state of initialized submodules. Selecting an already checked-out branch has the same behavior. To switch branches, DualMind previews the repositories and commits, checks cleanliness and occupancy, then asks for confirmation. Choose an independent checkout for a different submodule layout. Preparation locks the strategy for that task.
 
 Direct execution edits the opened project. Each start records a fresh baseline. Chat continuation verifies and reuses the prepared checkout. **Show current project files** opens Explorer. Use the [task results panel](./task-lifecycle.md#worktrees-and-task-completion) to review and integrate dedicated tasks.
 
@@ -206,7 +217,7 @@ Creation still requires manual Start. Messages sent before the first start are s
 - Messages during execution: messages are immediately saved as Pending while the current operation continues. Reviewer handles them at a role handoff or before final completion. Questions consume no revision round; changes need a new plan and retain the active batch’s round limit.
 - Pause, stop and reload: sending does not resume a manual pause. Stop preserves pending messages for explicit “Process pending messages”. Failed or reloaded runs instead require Continue execution in the original run; processing messages cannot bypass recovery. Messages can be saved while another task runs, but processing still requires the single workspace slot.
 
-Continuation supports managed worktrees, the current branch and a selected branch, retaining bound directories and uncommitted artifacts. User edits are inspected and changed artifacts need fresh evidence. Directory identity, branch and HEAD are checked first; mismatches retain the message and report an error without switching, resetting, committing or cleaning. Restart retains its original preparation semantics and direct-mode cleanliness checks; it is distinct from continued changes in chat.
+Continuation checks the directory, branch and HEAD, then reuses the bound checkout and current files. If the binding changed, DualMind keeps the message and reports the reason. Restart prepares according to the saved strategy. Starting in place captures a new starting state from the current HEAD and existing changes.
 
 ## Native shell commands
 
@@ -254,4 +265,4 @@ Model exchanges and tool calls have no cumulative count limit. The task's config
 
 Titles, editing and run controls share a compact area and wrap in narrow sidebars. Context and artifacts sit side by side, initially closed; opening either closes the other and clicking it again closes both. Switching preserves internal state. VS Code theme variables drive backgrounds and controls, including live light, dark and high-contrast changes.
 
-Chat and evidence group by `userRequestId`, with separate Reviewer, Worker and system folds; equal text never merges distinct requests. Initial runs use `initial:<runId>` and their saved requirements snapshot. Older events without request IDs belong to Earlier records. The current or latest request starts open and historical groups closed; expand/collapse-all and manual choices are saved separately per task and surface. Counts describe loaded records; Handled does not mean acceptance passed. Original requirements and errors remain readable, with pagination, reading anchors, persistent composer and recovery notices retained.
+Each request shows Reviewer, Worker and system turns in order. A turn keeps its streaming text and structured result together. A revision opens new Worker and Reviewer folds. **View evidence** opens the corresponding turn. Chat and evidence remember independent expansion choices per task. Older records group by consecutive role and recorded round.

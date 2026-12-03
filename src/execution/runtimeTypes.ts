@@ -8,11 +8,16 @@ import {
   type Agent,
   type ExecutionConfig,
   type CommandEvidence,
+  type TurnReference,
 } from '../shared/execution';
 import { type History } from '../providers/inference';
 import { ProjectEnvironment } from './environment';
+import type { WorkspaceClaim } from '../git/workspaceClaims';
 export type Input = Awaited<ReturnType<LocalStore['executionInput']>>;
 export interface Active {
+  claim: WorkspaceClaim;
+  keepClaim?: boolean;
+  systemTurn?: TurnReference;
   toolOperationId?: string;
   userRequestId?: string;
   contexts?: Record<Agent, RoleContext>;

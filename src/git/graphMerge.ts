@@ -18,6 +18,7 @@ import {
   type GraphMerge,
 } from './graphArtifactState';
 import type { RepositoryDelta } from './repositoryChanges';
+import type { TaskRepository } from '../shared/execution';
 import {
   gitBranch,
   gitHead,
@@ -56,13 +57,13 @@ async function previewIdentity(context: GraphArtifactContext, step: GraphMerge['
   return identity;
 }
 
-async function targetDirectory(context: GraphArtifactContext, delta: RepositoryDelta) {
+export async function targetDirectory(context: GraphArtifactContext, repo: TaskRepository) {
   const { git } = context;
-  const source = delta.repo.source;
+  const source = repo.source;
   if (source && sameGitIdentity(source, await repositoryIdentity(git, source.directory))) {
     return source.directory;
   }
-  const metadata = delta.repo.localGitDir;
+  const metadata = repo.localGitDir;
   if (
     metadata &&
     (await git.run(['rev-parse', '--absolute-git-dir'], metadata)).stdout.trim() === metadata
@@ -161,7 +162,7 @@ export async function previewGraphMerge(
       if (!target || !validCommit(target.head)) {
         throw new OperationError('invalidExecution');
       }
-      const source = await targetDirectory(context, delta);
+      const source = await targetDirectory(context, delta.repo);
       const ref = validateBranch(target.branch);
       if (
         (await git.run(['check-ref-format', ref], source)).code ||
@@ -194,7 +195,7 @@ export async function previewGraphMerge(
   }
   for (const step of preview.steps) {
     const delta = state.deltas.find((item) => item.repo.path === step.path)!;
-    const target = await targetDirectory(context, delta);
+    const target = await targetDirectory(context, delta.repo);
     if ((await gitRef(git, target, validateBranch(step.branch))) !== step.head) {
       throw new OperationError('artifactChanged');
     }
@@ -358,7 +359,7 @@ export async function publishGraphMerge(
     const delta = state.deltas.find((item) => item.repo.path === step.path)!;
     const result = step.result!;
     await checkMergeResult(context, delta, step, result);
-    const directory = await targetDirectory(context, delta);
+    const directory = await targetDirectory(context, delta.repo);
     const actual = await gitRef(git, directory, validateBranch(step.branch));
     if (
       !actual ||

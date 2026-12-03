@@ -3,6 +3,7 @@ import {
   gitHead,
   gitBranch,
   gitRef,
+  hasCommit,
   repositoryIdentity,
   verifyGraph,
   validGraph,
@@ -17,6 +18,7 @@ import {
   repositoryFilePage,
   repositoryStatus,
   repositoryDiff,
+  startingChanges,
 } from './repositoryChanges';
 import { TaskArtifacts } from './taskArtifacts';
 import type { SavedArtifact } from '../shared/artifacts';
@@ -25,6 +27,8 @@ import {
   taskBranchName,
   branchSuffixLengths,
   validManagedBranch,
+  validCustomBranch,
+  refsOverlap,
 } from './branchNames';
 import { OperationError } from '../shared/errors';
 import { randomUUID, createHash } from 'node:crypto';
@@ -36,6 +40,13 @@ import type { StateStorage } from '../core/store';
 import { checkGitCancellation, GitProcess, GitTaskError } from './process';
 import { localPathKey, sameLocalPath } from './pathIdentity';
 import { taskFileLimit } from '../shared/editor';
+import {
+  checkoutResources,
+  liveRunOwner,
+  releaseBranchReservation,
+  reservedBranches,
+  WorkspaceClaim,
+} from './workspaceClaims';
 
 export const taskGitStorageKey = 'dualMind.git.workspaces.v1';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -49,6 +60,7 @@ interface Ports {
   state: StateStorage;
   folders(): readonly string[];
   storageRoot(): string | undefined;
+  claimsRoot?(): string | undefined;
   trusted(): boolean;
   taskExists(taskId: string): Promise<boolean>;
   confirm?(confirmation: GitConfirmation): Promise<boolean>;
@@ -175,11 +187,36 @@ export class TaskWorkspaces {
         markCleaned: async (id, snapshotId) => {
           const record = await this.registered(id);
           await this.save({ ...record, lifecycle: 'cleaned', snapshotId });
+          await releaseBranchReservation(this.claimsDirectory(), id);
         },
-        prepareSnapshot: (id, name, saved) => this.prepare(id, { mode: 'managed' }, name, saved),
+        prepareSnapshot: (id, name, saved, lease) =>
+          this.prepare(id, { mode: 'managed' }, name, saved, undefined, lease),
+        claim: (taskId) => this.claim(taskId),
       },
       git,
     );
+  }
+  private claimsDirectory() {
+    const storage = this.ports.storageRoot();
+    if (!storage) {
+      throw new OperationError('executionStorageUnavailable');
+    }
+    return this.ports.claimsRoot?.() ?? path.join(storage, 'resource-claims');
+  }
+  claim(taskId: string, taskName = taskId, runId?: string) {
+    const root = this.ports.storageRoot();
+    return new WorkspaceClaim(this.claimsDirectory(), {
+      taskId,
+      taskName,
+      runId,
+      recoveryDirectory: runId && root ? path.join(root, 'recovery') : undefined,
+    });
+  }
+  async hasLiveOwner(runId: string) {
+    return Boolean(this.ports.storageRoot() && (await liveRunOwner(this.claimsDirectory(), runId)));
+  }
+  async claimBinding(lease: WorkspaceClaim, record: TaskGitWorkspace) {
+    await lease.extend(checkoutResources(record));
   }
   /** Ownership check for lifecycle operations; execution binding remains stricter about HEAD. */
   async registered(taskId: string): Promise<TaskGitWorkspace> {
@@ -285,20 +322,22 @@ export class TaskWorkspaces {
     return structuredClone(data);
   }
   private async save(record: TaskGitWorkspace, signal?: AbortSignal): Promise<void> {
-    checkGitCancellation(signal);
-    const data = this.registry();
-    data.entries = [
-      ...data.entries.filter((entry) => entry.taskId !== record.taskId),
-      structuredClone(record),
-    ];
-    try {
-      await this.ports.state.update(taskGitStorageKey, data);
-    } catch {
-      fail(
-        'storageFailed',
-        `Cannot save task Git state. Preserve and inspect ${record.branch} at ${record.directory} before retrying.`,
-      );
-    }
+    await serialized(`workspace-save:${this.ports.storageRoot()}`, async () => {
+      checkGitCancellation(signal);
+      const data = this.registry();
+      data.entries = [
+        ...data.entries.filter((entry) => entry.taskId !== record.taskId),
+        structuredClone(record),
+      ];
+      try {
+        await this.ports.state.update(taskGitStorageKey, data);
+      } catch {
+        fail(
+          'storageFailed',
+          `Cannot save task Git state. Preserve and inspect ${record.branch} at ${record.directory} before retrying.`,
+        );
+      }
+    });
   }
   private async verify(record: TaskGitWorkspace, signal?: AbortSignal): Promise<void> {
     checkGitCancellation(signal);
@@ -394,8 +433,22 @@ export class TaskWorkspaces {
   async branches(): Promise<RepositoryInfo> {
     const { repository } = await this.source();
     const current = await this.git.run(['symbolic-ref', '--quiet', '--short', 'HEAD'], repository);
+    const commits: NonNullable<RepositoryInfo['commits']> = [];
+    const headCommit = await gitHead(this.git, repository);
+    await this.git.checkedRecords(
+      ['log', '-z', '-30', '--format=%H%x09%s', headCommit, '--'],
+      repository,
+      (entry) => {
+        const tab = entry.indexOf(9);
+        commits.push({
+          id: entry.toString('ascii', 0, tab),
+          subject: entry.toString('utf8', tab + 1),
+        });
+      },
+    );
     return {
-      headCommit: await gitHead(this.git, repository),
+      commits,
+      headCommit,
       branchHeads: Object.fromEntries(
         (
           await this.git.checked(
@@ -420,6 +473,70 @@ export class TaskWorkspaces {
         .split('\n')
         .filter(Boolean),
     };
+  }
+  async resolveBase(hash: string): Promise<string> {
+    if (typeof hash !== 'string' || !/^[a-f0-9]{4,64}$/i.test(hash)) {
+      fail('workspaceConflict', 'Enter a valid local commit ID.');
+    }
+    const { repository } = await this.source();
+    const matches = (
+      await this.git.checked(['rev-parse', `--disambiguate=${hash.toLowerCase()}`], repository)
+    )
+      .trim()
+      .split('\n')
+      .filter(Boolean);
+    if (matches.length !== 1 || !(await hasCommit(this.git, repository, matches[0]))) {
+      fail('workspaceConflict', 'Choose a commit ID that uniquely identifies a local commit.');
+    }
+    return matches[0];
+  }
+  async validateStrategy(strategy: GitStrategy | undefined, taskId?: string) {
+    if (strategy?.mode !== 'managed' || (taskId && this.preparedTaskIds().includes(taskId))) {
+      return;
+    }
+    if (strategy.branchName === undefined && !strategy.baseCommit) {
+      return;
+    }
+    const source = await this.source();
+    if (strategy.branchName !== undefined) {
+      await this.assertBranchAvailable(source, strategy.branchName);
+    }
+    if (
+      strategy.baseCommit &&
+      !(await hasCommit(this.git, source.repository, strategy.baseCommit))
+    ) {
+      fail('workspaceConflict', 'The selected local commit is unavailable.');
+    }
+  }
+  private async assertBranchAvailable(source: RepositoryPaths, name: string, signal?: AbortSignal) {
+    if (
+      !validCustomBranch(name) ||
+      (await this.git.run(['check-ref-format', '--branch', name], source.repository, signal)).code
+    ) {
+      fail('workspaceConflict', 'Enter a valid new Git branch name.');
+    }
+    const branches = (
+      await this.git.checked(
+        ['for-each-ref', '--format=%(refname:strip=2)', 'refs/heads/'],
+        source.repository,
+        signal,
+      )
+    )
+      .trim()
+      .split('\n');
+    const registered = this.registry().entries.filter(
+      (entry) =>
+        entry.strategy?.mode === 'managed' &&
+        entry.lifecycle !== 'cleaned' &&
+        sameLocalPath(entry.commonDir, source.commonDir),
+    );
+    const reserved = await reservedBranches(this.claimsDirectory(), source.commonDir);
+    const conflict = [...branches, ...registered.map((entry) => entry.branch), ...reserved].find(
+      (branch) => refsOverlap(branch, name),
+    );
+    if (conflict) {
+      fail('workspaceConflict', `Branch ${name} conflicts with ${conflict}.`);
+    }
   }
   async binding(
     taskId: string,
@@ -459,6 +576,7 @@ export class TaskWorkspaces {
     strategy: GitStrategy,
     source: RepositoryPaths,
     signal?: AbortSignal,
+    lease?: WorkspaceClaim,
   ): Promise<TaskGitWorkspace> {
     const repository = source.repository;
     const previous = this.registry().entries.find((entry) => entry.taskId === taskId);
@@ -477,13 +595,18 @@ export class TaskWorkspaces {
     }
     const current = await gitBranch(this.git, repository, signal);
     const currentHead = head.stdout.trim();
+    const branch = strategy.mode === 'branch' ? strategy.branch : current;
+    await lease?.extend([
+      { directory: repository },
+      ...(branch ? [{ commonDir: source.commonDir, ref: `refs/heads/${branch}` }] : []),
+    ]);
     if (previous?.graph?.mode === 'direct' && previous.phase === 'preparing') {
+      await lease?.extend(checkoutResources(previous));
       await this.graphPreparation.direct(previous, signal);
       previous.phase = 'ready';
       await this.save(previous, signal);
       return this.executionBinding(previous, signal);
     }
-    const branch = strategy.mode === 'branch' ? strategy.branch : current;
     if (
       branch &&
       (branch.startsWith('-') ||
@@ -498,6 +621,17 @@ export class TaskWorkspaces {
     if (!baseCommit) {
       fail('workspaceConflict', 'Choose a valid existing local branch.');
     }
+    if (
+      previous?.phase === 'preparing' &&
+      (previous.branch !== (branch ?? '(detached HEAD)') ||
+        previous.baseCommit !== baseCommit ||
+        ![previous.sourceBranch, previous.branch].includes(current ?? '(detached HEAD)'))
+    ) {
+      fail(
+        'workspaceChanged',
+        `Interrupted preparation no longer matches ${previous.branch} at ${previous.directory}.`,
+      );
+    }
     const record: TaskGitWorkspace = {
       taskId,
       strategy,
@@ -510,13 +644,18 @@ export class TaskWorkspaces {
       headCommit: baseCommit,
       phase: 'preparing',
     };
-    if (
+    if (branch === current) {
+      await this.graphPreparation.inPlace(record, signal);
+      record.startingChanges = await startingChanges(this.git, record, signal);
+      await verifyGraph(this.git, record, signal, true);
+    } else if (
       !current ||
       (await this.git.hasTreeSubmodules(repository, baseCommit, signal)) ||
       (await this.git.hasTreeSubmodules(repository, currentHead, signal))
     ) {
       record.graph = { mode: 'direct', repositories: [] };
       await this.graphPreparation.directPlan(record, currentHead, current, signal);
+      await lease?.extend(checkoutResources(record));
       await this.graphPreparation.direct(record, signal);
     } else {
       const clean = async () => {
@@ -525,17 +664,6 @@ export class TaskWorkspaces {
         }
       };
       await clean();
-      if (
-        previous?.phase === 'preparing' &&
-        (previous.branch !== branch ||
-          previous.baseCommit !== baseCommit ||
-          ![previous.sourceBranch, previous.branch].includes(current))
-      ) {
-        fail(
-          'workspaceChanged',
-          `Interrupted preparation no longer matches ${previous.branch} at ${previous.directory}.`,
-        );
-      }
       await switchable(this.git, repository, branch!, signal);
       if (
         branch !== current &&
@@ -548,6 +676,18 @@ export class TaskWorkspaces {
       ) {
         fail('executionStopped', 'Branch switch was cancelled.');
       }
+      if (
+        (await gitBranch(this.git, repository, signal)) !== current ||
+        (await gitHead(this.git, repository, signal)) !== currentHead ||
+        (await gitRef(this.git, repository, `refs/heads/${branch}^{commit}`, signal)) !== baseCommit
+      ) {
+        fail(
+          'workspaceChanged',
+          'The checkout or target changed after preview. Refresh and retry.',
+        );
+      }
+      await clean();
+      await switchable(this.git, repository, branch!, signal);
       await this.save(record, signal);
       if (branch !== current) {
         try {
@@ -566,6 +706,7 @@ export class TaskWorkspaces {
       await clean();
       await this.verify(record, signal);
     }
+    await lease?.extend(checkoutResources(record));
     record.phase = 'ready';
     await this.save(record, signal);
     return this.executionBinding(record, signal);
@@ -591,10 +732,12 @@ export class TaskWorkspaces {
     taskName = 'task',
     snapshot?: SavedArtifact,
     signal?: AbortSignal,
+    runClaim?: WorkspaceClaim,
   ): Promise<TaskGitWorkspace> {
     const source = await this.source(taskId, signal);
-    return serialized(`repository:${localPathKey(source.commonDir)}`, () =>
-      serialized(`registry:${localPathKey(source.storage)}`, async () => {
+    const lease = runClaim ?? this.claim(taskId, taskName);
+    try {
+      return await serialized(`workspace:${localPathKey(source.storage)}:${taskId}`, async () => {
         checkGitCancellation(signal);
         // Recheck task/trust after waiting, before any filesystem or Git mutation.
         if (!this.ports.trusted() || !(await this.ports.taskExists(taskId))) {
@@ -611,7 +754,7 @@ export class TaskWorkspaces {
             mode: 'managed' as const,
           };
         if (selected.mode !== 'managed') {
-          return this.prepareDirect(taskId, selected, source, signal);
+          return this.prepareDirect(taskId, selected, source, signal, lease);
         }
         let record = this.registry().entries.find((entry) => entry.taskId === taskId);
         if (
@@ -626,10 +769,17 @@ export class TaskWorkspaces {
         }
         const directory =
           record?.directory ?? managedDirectory(source.storage, source.commonDir, taskId);
+        await lease.extend(record ? checkoutResources(record) : [{ directory }]);
         if (snapshot && record && record.snapshotId !== snapshot.id) {
           throw new OperationError('artifactChanged');
         }
         if (record?.graph && record.phase === 'preparing') {
+          if (selected.branchName) {
+            await lease.reserve({
+              commonDir: source.commonDir,
+              ref: `refs/heads/${record.branch}`,
+            });
+          }
           await this.graphPreparation.isolated(record, snapshot, signal);
           record.phase = 'ready';
           await this.save(record, signal);
@@ -700,6 +850,7 @@ export class TaskWorkspaces {
         const base =
           record?.baseCommit ??
           snapshot?.head ??
+          selected.baseCommit ??
           (selected.baseBranch
             ? await gitRef(
                 this.git,
@@ -710,6 +861,9 @@ export class TaskWorkspaces {
             : head.stdout.trim());
         if (!base) {
           fail('workspaceConflict', 'The selected local base branch no longer exists.');
+        }
+        if (selected.baseCommit && !(await hasCommit(this.git, source.repository, base, signal))) {
+          fail('workspaceConflict', 'The selected local commit is unavailable.');
         }
         if (
           snapshot &&
@@ -728,7 +882,11 @@ export class TaskWorkspaces {
           }
           const slug = taskBranchSlug(taskName);
           let selectedBranch: { branch: string; suffixLength: 8 | 12 | 32 } | undefined;
-          for (const suffixLength of branchSuffixLengths) {
+          const customName = selected.branchName;
+          if (customName !== undefined) {
+            await this.assertBranchAvailable(source, customName, signal);
+          }
+          for (const suffixLength of customName === undefined ? branchSuffixLengths : []) {
             const candidate = taskBranchName(taskId, slug, suffixLength);
             await this.git.checked(
               ['check-ref-format', '--branch', candidate],
@@ -748,7 +906,7 @@ export class TaskWorkspaces {
               fail('gitFailed', 'Cannot determine task branch availability.');
             }
           }
-          if (!selectedBranch) {
+          if (!selectedBranch && customName === undefined) {
             fail(
               'workspaceConflict',
               `All generated branch names are occupied for task ${taskId}.`,
@@ -759,8 +917,10 @@ export class TaskWorkspaces {
             repository: source.repository,
             commonDir: source.commonDir,
             directory,
-            branch: selectedBranch.branch,
-            branchNaming: { version: 2, slug, suffixLength: selectedBranch.suffixLength },
+            branch: customName ?? selectedBranch!.branch,
+            ...(selectedBranch
+              ? { branchNaming: { version: 2, slug, suffixLength: selectedBranch.suffixLength } }
+              : {}),
             strategy: selected,
             ...(snapshot ? { snapshotId: snapshot.id } : {}),
             sourceBranch: baseBranch,
@@ -782,6 +942,7 @@ export class TaskWorkspaces {
               : {}),
             phase: 'preparing',
           };
+          await lease.extend([{ commonDir: source.commonDir, ref: `refs/heads/${record.branch}` }]);
           if (
             (await exists(directory)) ||
             (
@@ -804,6 +965,12 @@ export class TaskWorkspaces {
             );
           }
           await this.save(record, signal);
+          if (record.graph && customName) {
+            await lease.reserve({
+              commonDir: source.commonDir,
+              ref: `refs/heads/${record.branch}`,
+            });
+          }
           if (record.graph) {
             await this.graphPreparation.isolated(record, snapshot, signal);
             record.phase = 'ready';
@@ -862,8 +1029,12 @@ export class TaskWorkspaces {
         record.phase = 'ready';
         await this.save(record, signal);
         return { ...structuredClone(record), headCommit };
-      }),
-    );
+      });
+    } finally {
+      if (!runClaim) {
+        await lease.release();
+      }
+    }
   }
   files(
     taskId: string,
@@ -897,13 +1068,20 @@ export class TaskWorkspaces {
         !(await this.ports.taskExists(taskId)) ||
         folders.length !== 1 ||
         !folders[0] ||
-        !sameLocalPath(await realpath(folders[0]), record.repository) ||
-        JSON.stringify(this.registry().entries.find((entry) => entry.taskId === taskId)) !==
-          registration
+        !sameLocalPath(await realpath(folders[0]), record.repository)
       ) {
         fail(
           'accessDenied',
           'Task access or workspace binding changed; obtain a new role interface.',
+        );
+      }
+      if (
+        JSON.stringify(this.registry().entries.find((entry) => entry.taskId === taskId)) !==
+        registration
+      ) {
+        fail(
+          'workspaceChanged',
+          'The task was prepared again. Obtain an interface for the new binding.',
         );
       }
       await this.verify(record, signal);

@@ -1,3 +1,4 @@
+import { enterConversationTurn } from './recordProjection';
 import { failureCount, toolFault, fatalToolFault } from './toolOutcomes';
 import {
   reviewCorrectionLimit,
@@ -225,6 +226,7 @@ export async function agent(
   const endpoint: Endpoint = a.input[agent];
   const history = a.histories[agent];
   const definitions = agentTools(phase);
+  enterConversationTurn(a, phase);
   if (a.recovery.accepted?.phase === phase) {
     return a.recovery.accepted.value;
   }
@@ -313,7 +315,7 @@ export async function agent(
             definitions,
             a.controller.signal,
             (text) => {
-              if (a.controller.signal.aborted || this.active !== a) {
+              if (a.controller.signal.aborted || this.active.get(a.summary.taskId) !== a) {
                 return;
               }
               pendingText += text;
@@ -325,7 +327,7 @@ export async function agent(
               if (
                 activity &&
                 a.activity === activity &&
-                this.active === a &&
+                this.active.get(a.summary.taskId) === a &&
                 !a.controller.signal.aborted
               ) {
                 activity.stage = 'receiving';
@@ -339,7 +341,7 @@ export async function agent(
               if (
                 activity &&
                 a.activity === activity &&
-                this.active === a &&
+                this.active.get(a.summary.taskId) === a &&
                 !a.controller.signal.aborted
               ) {
                 activity.retry = {
@@ -355,7 +357,7 @@ export async function agent(
               if (
                 activity &&
                 a.activity === activity &&
-                this.active === a &&
+                this.active.get(a.summary.taskId) === a &&
                 !a.controller.signal.aborted
               ) {
                 activity.retry = { attempt, delayMs: 0, requesting: true };

@@ -49,13 +49,14 @@ export interface ConnectionSummary extends ConnectionRecord {
   hasKey: boolean;
 }
 export type GitStrategy =
-  | { mode: 'managed'; baseBranch?: string }
+  | { mode: 'managed'; branchName?: string; baseBranch?: string; baseCommit?: string }
   | { mode: 'current' }
   | { mode: 'branch'; branch: string };
 export interface RepositoryInfo {
   headCommit?: string;
   dirty?: boolean;
   branchHeads?: Record<string, string>;
+  commits?: { id: string; subject: string }[];
   currentBranch: string;
   branches: string[];
 }

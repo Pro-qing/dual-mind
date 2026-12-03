@@ -7,10 +7,9 @@ import { recoveryStep } from './Recovery';
 export function ChatActivity({ taskId }: { taskId: string }) {
   const { execution, tr } = useUI();
   const run = execution.runs.find((run) => run.taskId === taskId);
-  const activity =
-    run && execution.activity?.runId === run.id && execution.activity.taskId === taskId
-      ? execution.activity
-      : undefined;
+  const activity = (execution.activities ?? (execution.activity ? [execution.activity] : [])).find(
+    (entry) => entry.runId === run?.id && entry.taskId === taskId,
+  );
   const busy =
     run &&
     !terminalStatuses.includes(run.status) &&

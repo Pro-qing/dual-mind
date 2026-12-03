@@ -15,9 +15,11 @@
 **新增已审核修订：** [双 AI 方案与验收循环](./execution-cycle-proposal.md)，2026-11-20 审核通过，已实现，实际覆盖范围见[验证记录](./execution-cycle-validation.md)。
 **已审核并实现的修订：** [任务主页、详情与错误提示修订](./task-pages-proposal.md)提供场景 8–11，拆分主页和任务详情，创建后手动开始，并统一中英文错误展示。场景 8–11 已于 2026-11-20 审核通过并实现；下文场景 1–7 与历史说明保持原样。
 
-**当前源码版本 0.1.8 · 2026-12-03 在本地准备。** [版本说明](./release-notes-0.1.8.md)
+**当前源码版本 0.2.0 · 2026-12-03 在本地准备。** [版本说明](./release-notes-0.2.0.md)
 
-**当前共有 42 组 SVG／PNG，全部已审核。** 场景 41–42 于 2026-12-01 获批，涵盖编辑器附件和原生逐文件差异。实际背景色跟随 VS Code 主题。[编辑器集成场景](../design/v0.0.9/README.md) · [开发日志](./development-log.md)
+**当前共有 46 组 SVG／PNG。** 场景 41–42 于 2026-12-01 获批，涵盖编辑器附件和原生逐文件差异。实际背景色跟随 VS Code 主题。[编辑器集成场景](../design/v0.0.9/README.md) · [开发日志](./development-log.md)
+
+**v0.2.0 开发稿。** 场景 43–46 涵盖分支与基点、并行执行、检出冲突和按时间折叠的多轮对话。[对应提案](./parallel-tasks-proposal.md)
 
 每张画布均为 **1440 × 900**，使用可编辑的 SVG 文字与矢量元素。历史稿以深色为主，0.0.7 同时包含浅色与深色示例；实现配色始终跟随宿主主题。早期场景使用英文标签，后续修订以简体中文为主，各组均有中英双语说明。SVG 没有内嵌图片、脚本、外部字体或外部资源，PNG 为渲染预览。
 
@@ -71,6 +73,15 @@
 | 40. 按请求分组的日志（已审核）     | [SVG](../design/v0.0.7/dual-mind-request-grouped-logs-proposal.svg)   | [PNG](../design/v0.0.7/dual-mind-request-grouped-logs-proposal.png)   |
 | 41. 编辑器上下文附件               | [SVG](../design/v0.0.9/editor-context-proposal.svg)                   | [PNG](../design/v0.0.9/editor-context-proposal.png)                   |
 | 42. 逐文件差异与成果入口           | [SVG](../design/v0.0.9/task-file-diff-proposal.svg)                   | [PNG](../design/v0.0.9/task-file-diff-proposal.png)                   |
+
+### v0.2.0 开发版图稿
+
+| 场景                       | 可编辑源文件                                   | 预览                                           |
+| -------------------------- | ---------------------------------------------- | ---------------------------------------------- |
+| 43. 选择任务的开发分支     | [SVG](../design/v0.2.0/branch-selection.svg)   | [PNG](../design/v0.2.0/branch-selection.png)   |
+| 44. 同一工作区并行运行任务 | [SVG](../design/v0.2.0/parallel-tasks.svg)     | [PNG](../design/v0.2.0/parallel-tasks.png)     |
+| 45. 检出目录和分支名冲突   | [SVG](../design/v0.2.0/checkout-conflict.svg)  | [PNG](../design/v0.2.0/checkout-conflict.png)  |
+| 46. 一次需求内的多轮对话   | [SVG](../design/v0.2.0/conversation-turns.svg) | [PNG](../design/v0.2.0/conversation-turns.png) |
 
 ## 场景 1–7 的历史设计说明
 
@@ -202,11 +213,11 @@ npm run docs:check
 npm run format:check
 ```
 
-逐张按原尺寸检查裁切、缺字、遮挡和对齐。文档检查脚本扫描全部 SVG／PNG 配对（当前为 42 组），要求原始基础场景 1–7 齐全，并检查画布尺寸、可访问的标题与描述、可编辑文字、静态矢量元素及 PNG 尺寸。CairoSVG 是可选设计工具。
+逐张按原尺寸检查裁切、缺字、遮挡和对齐。文档检查脚本扫描全部 SVG／PNG 配对（当前为 46 组），要求原始基础场景 1–7 齐全，并检查画布尺寸、可访问的标题与描述、可编辑文字、静态矢量元素及 PNG 尺寸。CairoSVG 是可选设计工具。
 
 ## 开发分支的执行界面
 
-实际设置类别为 API 连接、新任务默认配置、任务执行、Reviewer 角色、模型上下文和保存成果。连接页提供独立 Provider／协议控件，开放 Chat Completions、Responses、Anthropic Messages 和 Command Code 兼容 API。任务标题及主要操作集中排列，次要详情默认折叠，上下文与成果互斥展开。对话及证据按用户请求再按角色折叠，保留常驻输入框；宽屏证据栏约 360px，低于 1100px 时使用至多 430px 的抽屉。每工作区同时一个任务；当前操作见[使用说明](./usage.md)。
+实际设置类别为 API 连接、新任务默认配置、任务执行、Reviewer 角色、模型上下文和保存成果。连接页提供独立 Provider／协议控件，开放 Chat Completions、Responses、Anthropic Messages 和 Command Code 兼容 API。任务标题及主要操作集中排列，次要详情默认折叠，上下文与成果互斥展开。对话及证据按用户请求再按实际回复顺序折叠，保留常驻输入框；宽屏证据栏约 360px，低于 1100px 时使用至多 430px 的抽屉。当前操作见[使用说明](./usage.md)。
 
 ## 新增已审核设计：2026-11-22
 

@@ -4,6 +4,7 @@ import { restoreNavigation, type Navigation } from './navigation';
 export interface GroupView {
   requests?: Record<string, boolean>;
   roles?: Record<string, boolean>;
+  turns?: Record<string, boolean>;
 }
 export interface ChatView {
   taskPanel?: 'none' | 'context' | 'artifacts';
@@ -48,7 +49,7 @@ export function restoreChatViews(
         if (input[key] && typeof input[key] === 'object') {
           const groups = object(input[key]);
           result[key] = Object.fromEntries(
-            ['requests', 'roles'].map((kind) => [
+            ['requests', 'roles', 'turns'].map((kind) => [
               kind,
               Object.fromEntries(
                 Object.entries(object(groups[kind]))

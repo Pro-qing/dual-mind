@@ -1,4 +1,4 @@
-import { captureRepository, taskRepositories } from './repositoryChanges';
+import { artifactChanges, captureRepository, taskRepositories } from './repositoryChanges';
 import {
   acceptGraph,
   commitGraph,
@@ -16,6 +16,7 @@ import {
   graphMergeDirectory,
   previewGraphMerge,
   publishGraphMerge,
+  targetDirectory,
 } from './graphMerge';
 import { cleanupGraph, restoreGraph, verifyGraphSnapshot } from './graphSnapshots';
 import {
@@ -41,6 +42,7 @@ import type {
 import { GitProcess } from './process';
 import { localPathKey, sameLocalPath } from './pathIdentity';
 import { serialized } from './taskWorkspaces';
+import { checkoutResources, type WorkspaceClaim, type WorkspaceResource } from './workspaceClaims';
 import { collectTaskFileDiffs } from './taskFileDiffs';
 import {
   artifactHash,
@@ -90,7 +92,13 @@ export interface ArtifactPorts {
   registered(taskId: string): Promise<TaskGitWorkspace>;
   fingerprint(taskId: string): Promise<string>;
   markCleaned(taskId: string, snapshotId: string): Promise<void>;
-  prepareSnapshot(taskId: string, name: string, saved: SavedArtifact): Promise<TaskGitWorkspace>;
+  prepareSnapshot(
+    taskId: string,
+    name: string,
+    saved: SavedArtifact,
+    lease: WorkspaceClaim,
+  ): Promise<TaskGitWorkspace>;
+  claim(taskId: string): WorkspaceClaim;
 }
 const exists = async (file: string) =>
   lstat(file).then(
@@ -165,16 +173,19 @@ export class TaskArtifacts {
     return this.data().tasks.find((e) => e.taskId === id) ?? { taskId: id };
   }
   private async save(entry: ArtifactEntry, snapshot?: SavedArtifact) {
-    const data = this.data();
-    data.tasks = [...data.tasks.filter((e) => e.taskId !== entry.taskId), structuredClone(entry)];
-    if (snapshot) {
-      data.saved = [...data.saved.filter((e) => e.id !== snapshot.id), structuredClone(snapshot)];
-    }
-    try {
-      await this.ports.state.update(artifactsStorageKey, data);
-    } catch {
-      throw new OperationError('artifactStorage');
-    }
+    const { storage } = await this.ports.source();
+    await serialized(`artifacts-save:${localPathKey(storage)}`, async () => {
+      const data = this.data();
+      data.tasks = [...data.tasks.filter((e) => e.taskId !== entry.taskId), structuredClone(entry)];
+      if (snapshot) {
+        data.saved = [...data.saved.filter((e) => e.id !== snapshot.id), structuredClone(snapshot)];
+      }
+      try {
+        await this.ports.state.update(artifactsStorageKey, data);
+      } catch {
+        throw new OperationError('artifactStorage');
+      }
+    });
   }
   committedHead(taskId: string) {
     const entry = this.entry(taskId);
@@ -206,10 +217,11 @@ export class TaskArtifacts {
   private async locked<T>(
     taskId: string,
     action: (record: TaskGitWorkspace) => Promise<T>,
+    resources?: true | ((record: TaskGitWorkspace) => Promise<WorkspaceResource[]>),
   ): Promise<T> {
     identity(taskId);
     const source = await this.ports.source();
-    return serialized(`repository:${localPathKey(source.commonDir)}`, async () => {
+    return serialized(`artifacts:${localPathKey(source.storage)}:${taskId}`, async () => {
       const record = await this.ports.registered(taskId);
       if (
         !sameLocalPath(record.commonDir, source.commonDir) ||
@@ -217,8 +229,41 @@ export class TaskArtifacts {
       ) {
         throw new OperationError('artifactChanged');
       }
-      return action(record);
+      if (!resources) {
+        return action(record);
+      }
+      const lease = this.ports.claim(taskId);
+      try {
+        const targets = resources === true ? [] : await resources(record);
+        await lease.extend([...checkoutResources(record), ...targets]);
+        if (resources !== true) {
+          // A checkout can move before its target ref was claimed.
+          await lease.extend(await resources(record));
+        }
+        return await action(record);
+      } finally {
+        await lease.release();
+      }
     });
+  }
+  private mutate<T>(
+    taskId: string,
+    resources: true | ((record: TaskGitWorkspace) => Promise<WorkspaceResource[]>),
+    action: (record: TaskGitWorkspace) => Promise<T>,
+  ) {
+    return this.locked(taskId, action, resources);
+  }
+  private async targetResources(directory: string, commonDir: string, branch: string) {
+    const resources: WorkspaceResource[] = [{ commonDir, ref: `refs/heads/${branch}` }];
+    for (const entry of await registeredWorktrees(this.git, directory)) {
+      if (entry.branch === branch) {
+        const checkout = path.resolve(entry.directory);
+        resources.push({
+          directory: (await exists(checkout)) ? await realpath(checkout) : checkout,
+        });
+      }
+    }
+    return resources;
   }
   private graphContext(
     record: TaskGitWorkspace,
@@ -241,16 +286,44 @@ export class TaskArtifacts {
     targets: RepositoryMergeTarget[] = [],
   ) {
     identity(operationId);
-    return this.locked(taskId, (record) => {
-      const context = this.graphContext(record);
-      if (action === 'preview') {
-        return previewGraphMerge(context, operationId, token, targets);
-      }
-      if (action === 'publish') {
-        return publishGraphMerge(context, operationId, token);
-      }
-      return abortGraphMerge(context, operationId);
-    });
+    return this.locked(
+      taskId,
+      (record) => {
+        const context = this.graphContext(record);
+        if (action === 'preview') {
+          return previewGraphMerge(context, operationId, token, targets);
+        }
+        if (action === 'publish') {
+          return publishGraphMerge(context, operationId, token);
+        }
+        return abortGraphMerge(context, operationId);
+      },
+      async (record) => {
+        const merge = this.entry(taskId).graphMerge;
+        const selected = merge?.operationId === operationId ? merge.steps : targets;
+        const resources: WorkspaceResource[] = [];
+        if (action === 'abort') {
+          return resources;
+        }
+        if (!Array.isArray(selected)) {
+          throw new OperationError('invalidExecution');
+        }
+        for (const target of selected) {
+          branchName(target.branch);
+          const repo = record.graph?.repositories.find((entry) => entry.path === target.path);
+          if (!repo) {
+            throw new OperationError('artifactChanged');
+          }
+          const directory = await targetDirectory(this.graphContext(record), repo);
+          const common = (
+            await this.git.checked(['rev-parse', '--git-common-dir'], directory)
+          ).trimEnd();
+          const commonDir = await realpath(path.resolve(directory, common));
+          resources.push(...(await this.targetResources(directory, commonDir, target.branch)));
+        }
+        return resources;
+      },
+    );
   }
   private managed(record: TaskGitWorkspace) {
     if ((record.strategy?.mode ?? 'managed') !== 'managed') {
@@ -380,10 +453,11 @@ export class TaskArtifacts {
       if (!repository) {
         throw new OperationError('artifactChanged');
       }
+      const changes = artifactChanges(record, repository);
       return {
-        changes: repository.changes.slice(offset, offset + artifactPageSize),
+        changes: changes.slice(offset, offset + artifactPageSize),
         offset,
-        total: repository.changes.length,
+        total: changes.length,
       };
     });
   }
@@ -449,7 +523,7 @@ export class TaskArtifacts {
           };
         }
       }
-      return { changes: { token: state.revision, files }, diff };
+      return { changes: { token: graphArtifactToken(record, state.revision), files }, diff };
     }
     if (!(await this.directory(record)) || !validCommit(record.baseCommit)) {
       throw new OperationError('artifactChanged');
@@ -587,12 +661,11 @@ export class TaskArtifacts {
   }
   async accept(taskId: string, runId: string, revision: string) {
     await this.locked(taskId, async (record) => {
-      // Direct tasks need no managed result operations; their execution evidence is already persisted.
-      if ((record.strategy?.mode ?? 'managed') !== 'managed') {
-        return;
-      }
       if (record.graph) {
         return acceptGraph(this.graphContext(record), runId, revision);
+      }
+      if ((record.strategy?.mode ?? 'managed') !== 'managed') {
+        return;
       }
       const before = await this.ports.fingerprint(taskId);
       if (before !== revision) {
@@ -617,7 +690,7 @@ export class TaskArtifacts {
     ) {
       throw new OperationError('invalidExecution');
     }
-    return this.locked(taskId, async (record) => {
+    return this.mutate(taskId, true, async (record) => {
       if (record.graph) {
         return commitGraph(this.graphContext(record), operationId, token, message.trim());
       }
@@ -726,7 +799,9 @@ export class TaskArtifacts {
   ) {
     identity(operationId);
     branchName(targetBranch);
-    return this.locked(taskId, async (record) => {
+    const resources = (record: TaskGitWorkspace) =>
+      this.targetResources(record.repository, record.commonDir, targetBranch);
+    return this.mutate(taskId, resources, async (record) => {
       if (record.graph) {
         throw new OperationError('invalidExecution');
       }
@@ -910,7 +985,17 @@ export class TaskArtifacts {
   }
   async mergeAction(taskId: string, operationId: string, action: 'check' | 'complete' | 'abort') {
     identity(operationId);
-    return this.locked(taskId, async (record) => {
+    const resources = async (record: TaskGitWorkspace) => {
+      const merge = this.entry(taskId).merge;
+      if (!merge) {
+        return [];
+      }
+      return [
+        { directory: merge.directory },
+        ...(await this.targetResources(record.repository, record.commonDir, merge.targetBranch)),
+      ];
+    };
+    return this.mutate(taskId, resources, async (record) => {
       const entry = this.entry(taskId),
         merge = entry.merge;
       if (!merge || merge.operationId !== operationId) {
@@ -1087,7 +1172,9 @@ export class TaskArtifacts {
   }
   async cleanup(taskId: string, operationId: string, token: string, task?: TaskDraft) {
     identity(operationId);
-    return this.locked(taskId, async (record) => {
+    const resources = async (record: TaskGitWorkspace) =>
+      record.graph ? [] : [{ commonDir: record.commonDir, ref: 'refs/stash' }];
+    return this.mutate(taskId, resources, async (record) => {
       if (record.graph) {
         return cleanupGraph(this.graphContext(record), operationId, token, task);
       }
@@ -1378,6 +1465,21 @@ export class TaskArtifacts {
   async restore(taskId: string, operationId: string, snapshotId: string, taskName: string) {
     identity(operationId);
     identity(taskId);
+    const lease = this.ports.claim(taskId);
+    try {
+      await lease.extend([]);
+      return await this.restoreSnapshot(taskId, operationId, snapshotId, taskName, lease);
+    } finally {
+      await lease.release();
+    }
+  }
+  private async restoreSnapshot(
+    taskId: string,
+    operationId: string,
+    snapshotId: string,
+    taskName: string,
+    lease: WorkspaceClaim,
+  ) {
     const snapshot = await this.savedArtifact(snapshotId);
     const source = await this.ports.source();
     await serialized(`repository:${localPathKey(source.commonDir)}`, async () => {
@@ -1393,7 +1495,7 @@ export class TaskArtifacts {
         await this.save(entry);
       }
     });
-    const record = await this.ports.prepareSnapshot(taskId, taskName, snapshot);
+    const record = await this.ports.prepareSnapshot(taskId, taskName, snapshot, lease);
     return this.locked(taskId, async (registered) => {
       this.managed(registered);
       if (

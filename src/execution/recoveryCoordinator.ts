@@ -6,9 +6,13 @@ import { validateConfig } from './records';
 import { ProjectEnvironment } from './environment';
 import type { ExecutionRuntime } from './runtime';
 import type { Active } from './runtimeTypes';
+import { conversationTurn } from './recordProjection';
 export async function initialize(this: ExecutionRuntime) {
-  await this.records.initialize();
+  await this.records.initialize((runId) => this.workspaces.hasLiveOwner(runId));
   for (const original of this.records.runs) {
+    if (await this.workspaces.hasLiveOwner(original.id)) {
+      continue;
+    }
     try {
       const saved = await this.records.recovery(original.id).load();
       if (!saved) {
@@ -23,7 +27,6 @@ export async function initialize(this: ExecutionRuntime) {
         )
       ) {
         this.unconfirmedRuns.add(original.id);
-        this.shutdownUnconfirmed = true;
       }
       const status = terminalStatuses.includes(saved.state.summary.status)
         ? saved.state.summary.status
@@ -73,7 +76,7 @@ export function recoverySummary(
   };
 }
 export async function persist(this: ExecutionRuntime, a: Active, summary = a.summary) {
-  if (this.active !== a || a.recovery.generation !== a.generation) {
+  if (this.active.get(a.summary.taskId) !== a || a.recovery.generation !== a.generation) {
     throw new OperationError('inactiveExecution');
   }
   a.recovery.summary = summary;
@@ -90,7 +93,7 @@ export async function persist(this: ExecutionRuntime, a: Active, summary = a.sum
   }
 }
 export async function operation(this: ExecutionRuntime, a: Active, operation: RecoveryOperation) {
-  if (this.active !== a || a.generation !== a.recovery.generation) {
+  if (this.active.get(a.summary.taskId) !== a || a.generation !== a.recovery.generation) {
     throw new OperationError('inactiveExecution');
   }
   const clean = this.redact(a, operation) as RecoveryOperation;
@@ -118,6 +121,7 @@ export function newOperation(
     status: 'started',
     phase: a.recovery.phase,
     agent: a.recovery.agent,
+    ...conversationTurn(a),
     ...(a.userRequestId ? { userRequestId: a.userRequestId } : {}),
     time: new Date().toISOString(),
     ...(args === undefined ? {} : { args }),
@@ -134,12 +138,6 @@ export async function move(
   await this.persist(a);
 }
 export async function restore(this: ExecutionRuntime, runId: string) {
-  if (this.gitOperationTaskId) {
-    throw new OperationError('artifactBusy');
-  }
-  if (this.disposed || this.active || this.starting) {
-    throw new OperationError('singleExecution');
-  }
   const summary = this.records.runs.find((run) => run.id === runId);
   if (
     !summary ||
@@ -148,10 +146,18 @@ export async function restore(this: ExecutionRuntime, runId: string) {
   ) {
     throw new OperationError('recoveryUnavailable');
   }
-  if (this.workspaces.artifacts.states().some((item) => item.pending)) {
+  const taskId = summary.taskId;
+  if (
+    this.gitJobs.has(taskId) ||
+    this.workspaces.artifacts.states().some((item) => item.taskId === taskId && item.pending)
+  ) {
     throw new OperationError('artifactBusy');
   }
-  this.starting = summary.taskId;
+  if (this.disposed || this.active.has(taskId) || this.starting.has(taskId)) {
+    throw new OperationError('singleExecution');
+  }
+  this.starting.add(taskId);
+  let claim: Active['claim'] | undefined;
   try {
     const recoveryStore = this.records.recovery(runId);
     const saved = await recoveryStore.load();
@@ -159,7 +165,10 @@ export async function restore(this: ExecutionRuntime, runId: string) {
       throw new OperationError('recoveryUnavailable');
     }
     const input = await this.store.executionInput(summary.taskId);
+    claim = this.workspaces.claim(taskId, input.task.name, runId);
+    await claim.extend([]);
     if (saved.state.summary.git) {
+      await this.workspaces.claimBinding(claim, saved.state.summary.git);
       await this.workspaces.binding(summary.taskId, saved.state.summary.git);
     }
     const events = await this.records.history(
@@ -206,6 +215,7 @@ export async function restore(this: ExecutionRuntime, runId: string) {
       ]),
     ) as RunSummary['models'];
     const a: Active = {
+      claim,
       recovery,
       userRequestId: recovery.userRequestId,
       recoveryStore,
@@ -216,7 +226,7 @@ export async function restore(this: ExecutionRuntime, runId: string) {
       stoppedByUser: false,
       projected: new Set(
         events.flatMap((event) =>
-          event.detail ? [this.projection(event.detail, event.round ?? 0)] : [],
+          event.detail ? [this.projection(event.detail, event.round ?? 0, event.turnId)] : [],
         ),
       ),
       summary,
@@ -262,15 +272,16 @@ export async function restore(this: ExecutionRuntime, runId: string) {
         c.planVersion === summary.plan?.version,
     );
     this.clearToolPause(a);
-    this.active = a;
+    this.active.set(taskId, a);
     const initialization = this.persist(a)
       .then(() => this.records.save())
       .then(() => this.notify());
     a.done = initialization.then(() => this.execute(a)).catch(() => undefined);
     await initialization;
   } catch (error) {
-    if (this.active?.summary.id === runId) {
-      this.active = undefined;
+    await claim?.release(this.unconfirmedRuns.has(runId));
+    if (this.active.get(taskId)?.summary.id === runId) {
+      this.active.delete(taskId);
     }
     summary.status = 'failed';
     summary.fault = await this.store.publicError(error);
@@ -288,7 +299,7 @@ export async function restore(this: ExecutionRuntime, runId: string) {
     this.notify();
     throw error;
   } finally {
-    this.starting = undefined;
+    this.starting.delete(taskId);
   }
 }
 export async function recoveryStep(

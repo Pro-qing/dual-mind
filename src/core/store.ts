@@ -44,7 +44,7 @@ export interface StorePorts {
   askKey(name: string, locale: Locale): PromiseLike<string | undefined>;
   openWorkspace(): PromiseLike<unknown>;
   onConnectionChanged?(connectionId: string): void;
-  assertMutable?(action: Action): void;
+  assertMutable?(action: Action): void | Promise<void>;
 }
 export class StoreError extends Error {
   constructor(public readonly code: ErrorCode) {
@@ -122,6 +122,15 @@ function taskInput(value: unknown): TaskInput {
   if (git && !['managed', 'current', 'branch'].includes(String(git.mode))) {
     throw new StoreError('invalidMessage');
   }
+  if (
+    git?.mode === 'managed' &&
+    git.baseCommit !== undefined &&
+    (git.baseBranch !== undefined ||
+      typeof git.baseCommit !== 'string' ||
+      !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(git.baseCommit))
+  ) {
+    throw new StoreError('invalidMessage');
+  }
   return {
     ...(git
       ? {
@@ -132,6 +141,10 @@ function taskInput(value: unknown): TaskInput {
                 ? {
                     mode: 'managed' as const,
                     ...(git.baseBranch === undefined ? {} : { baseBranch: branch(git.baseBranch) }),
+                    ...(git.branchName === undefined ? {} : { branchName: branch(git.branchName) }),
+                    ...(git.baseCommit === undefined
+                      ? {}
+                      : { baseCommit: git.baseCommit as string }),
                   }
                 : { mode: 'current' as const },
         }
@@ -367,6 +380,10 @@ export class LocalStore {
       };
     });
   }
+  taskConnectionIds(taskId: string): string[] {
+    const task = this.read().workspace.tasks.find((entry) => entry.id === taskId);
+    return task ? [task.worker.connectionId, task.reviewer.connectionId] : [];
+  }
   /** Preserve the full user message while applying the same credential redaction rules. */
   async publicText(text: string): Promise<string> {
     return this.serialize(async () => {
@@ -536,7 +553,7 @@ export class LocalStore {
   async dispatch(value: unknown): Promise<string | undefined> {
     const action = parseAction(value);
     return this.serialize(async () => {
-      this.ports.assertMutable?.(action);
+      await this.ports.assertMutable?.(action);
       const { global, workspace } = this.read();
       const findConnection = (connectionId: string): ConnectionRecord => {
         const c = global.connections.find((item) => item.id === connectionId);
@@ -688,7 +705,7 @@ export class LocalStore {
             c.name,
             resolveLocale(this.ports.getLanguage(), this.ports.editorLanguage()),
           );
-          this.ports.assertMutable?.(action);
+          await this.ports.assertMutable?.(action);
           if (entered !== undefined) {
             const key = string(entered, true, 10000, true);
             if (key !== (await this.ports.secrets.get(secretKey(c.id)))) {

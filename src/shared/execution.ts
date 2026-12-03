@@ -28,6 +28,7 @@ export interface TaskRepositoryGraph {
   repositories: TaskRepository[];
 }
 export interface TaskGitWorkspace {
+  startingChanges?: Record<string, [path: string, fingerprint: string][]>;
   graph?: TaskRepositoryGraph;
   repositoryHeads?: Record<string, string>;
   lifecycle?: 'cleaned';
@@ -209,7 +210,11 @@ export interface RunSummary {
   submission?: WorkSubmission;
   review?: ReviewResult;
 }
-export interface RunEvent {
+export interface TurnReference {
+  turnId?: string;
+  turnPhase?: Agent | 'planning' | 'answering' | 'preparing' | 'checking' | 'recovering';
+}
+export interface RunEvent extends TurnReference {
   tool?: import('./toolOutcome').ToolOutcome;
   round?: number;
   runId: string;
@@ -226,7 +231,7 @@ export interface RunEvent {
   fault?: AppError;
   time: string;
 }
-export interface TaskMessage {
+export interface TaskMessage extends TurnReference {
   requestId?: string;
   userRequestId?: string;
   round?: number;
@@ -287,7 +292,9 @@ export interface ExecutionSnapshot {
     snapshotId?: string;
     merge?: import('./artifacts').ArtifactMerge;
   }[];
-  gitOperationTaskId?: string;
+  gitOperationTaskIds?: string[];
+  startingTaskIds?: string[];
+  activities?: ExecutionActivity[];
   /** Ephemeral operation metadata; absent after pause, stop or host restart. */
   activity?: ExecutionActivity;
   conversationVersion?: number;
@@ -311,6 +318,7 @@ export type ExecutionAction =
   | { kind: 'conversation'; taskId: string; before?: string; includeProcess?: boolean }
   | { kind: 'evidence'; taskId: string; runId?: string; through?: number; before?: string }
   | { kind: 'git.branches' }
+  | { kind: 'git.base.resolve'; hash: string }
   | { kind: 'config.save'; config: ExecutionConfig }
   | { kind: 'start' | 'restart'; taskId: string }
   | { kind: 'pause' | 'resume' | 'stop'; runId: string }
@@ -318,6 +326,7 @@ export type ExecutionAction =
   | { kind: 'history'; runId: string; before?: number }
   | { kind: 'openDirectory' | 'preview'; runId: string };
 export interface ExecutionReply {
+  baseCommit?: string;
   editorContext?: EditorContext;
   taskFileChanges?: TaskFileChanges;
   artifact?: import('./artifacts').TaskArtifactStatus;

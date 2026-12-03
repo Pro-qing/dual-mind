@@ -40,7 +40,7 @@ Only requests with no valid stream event may retry transient network failures an
 
 ## Processes, generations and evidence
 
-Recovery rechecks workspace trust and binding, model settings, the environment, files and artifact fingerprints. Commands retain process creation identities. Unix uses process groups; Windows uses the existing tree query and cleanup. Missing identity or unconfirmed shutdown blocks recovery and new task commands. Windows orphan ancestry remains conservatively handled; successful `taskkill` output alone is not proof of cleanup.
+Recovery rechecks workspace trust and binding, model settings, the environment, files and artifact fingerprints. Commands retain process creation identities. Unix uses process groups; Windows uses the existing tree query and cleanup. An unconfirmed shutdown retains the task’s checkout and Git ref claims. After a reload, resume interrupted tasks individually. Tasks with separate resources can continue. Windows orphan ancestry remains conservatively handled; successful `taskkill` output alone is not proof of cleanup.
 
 Each recovery starts a new generation. Old model output, callbacks and handoffs cannot advance the new state. Cancellation persists operations that already happened; new execution waits for confirmed cleanup. Explicit user stops and persistence failures remain distinct causes.
 

@@ -2,7 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, readdir, rename, rm, stat, truncate } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TaskDraft } from '../shared/model';
-import type { Agent, ExecutionConfig, RunSummary, TaskMessage } from '../shared/execution';
+import type {
+  Agent,
+  ExecutionConfig,
+  RunSummary,
+  TaskMessage,
+  TurnReference,
+} from '../shared/execution';
 import { OperationError } from '../shared/errors';
 import { reviewCorrectionLimit, workerCompletionMissLimit } from '../shared/toolOutcome';
 import type { AgentPhase } from './contracts';
@@ -23,17 +29,19 @@ export interface RecoveryCursor {
   index: number;
 }
 export interface RecoveryState {
+  conversationTurn?: TurnReference & { key: string };
   contexts?: Partial<Record<Agent, import('../shared/context').ContextCheckpoint>>;
   version: 1;
   task: TaskDraft;
   config: ExecutionConfig;
   summary: RunSummary;
-  projections?: {
+  projections?: (TurnReference & {
     detail: import('../shared/execution').ExecutionDetail;
     round: number;
     agent: Agent;
     text: string;
-  }[];
+    userRequestId?: string;
+  })[];
   generation: number;
   cursor: RecoveryCursor;
   returning?: RecoveryCursor;
@@ -56,7 +64,7 @@ export interface RecoveryState {
   answer?: TaskMessage;
   planApplied?: boolean;
 }
-export interface RecoveryOperation {
+export interface RecoveryOperation extends TurnReference {
   callId?: string;
   parentOperationId?: string;
   outcome?: import('../shared/toolOutcome').ToolOutcome;

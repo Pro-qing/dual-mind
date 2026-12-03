@@ -1,3 +1,4 @@
+import { enterConversationTurn } from './recordProjection';
 import { type PythonProbeObserver } from './python';
 import { fatalToolFault } from './toolOutcomes';
 import { type RecoveryOperation } from './recovery';
@@ -22,6 +23,9 @@ export async function check(
     presetId?: string;
   } = {},
 ): Promise<CommandEvidence & { output: string }> {
+  if (phase === 'preparing' || phase === 'checking') {
+    enterConversationTurn(a, phase);
+  }
   a.recovery.phase = phase;
   a.recovery.agent = ['planning', 'answering', 'reviewer'].includes(phase)
     ? 'reviewer'
@@ -157,7 +161,7 @@ export async function check(
       fatal = error;
     }
     if (error instanceof CommandShutdownError) {
-      this.shutdownUnconfirmed = true;
+      this.unconfirmedRuns.add(a.summary.id);
       fatal = error;
     }
   }
@@ -286,7 +290,6 @@ export function pythonObserver(this: ExecutionRuntime, a: Active): PythonProbeOb
           const unknown = fatal instanceof CommandShutdownError;
           if (unknown) {
             // Retain the process lock even when a later journal write also fails.
-            this.shutdownUnconfirmed = true;
             this.unconfirmedRuns.add(a.summary.id);
           }
           if (a.persistenceFailed) {

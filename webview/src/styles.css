@@ -1432,6 +1432,13 @@ label > textarea {
   position: static;
   flex-shrink: 0;
 }
+.task-home .task-row-status {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dm-muted);
+}
 .task-excerpt {
   overflow: hidden;
   text-overflow: ellipsis;

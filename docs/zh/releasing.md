@@ -2,7 +2,15 @@
 
 [English](../en/releasing.md) · [文档索引](./README.md)
 
-**当前源码版本 0.1.8 · 2026-12-03 在本地准备。** [版本说明](./release-notes-0.1.8.md)
+**当前源码版本 0.2.0 · 2026-12-03 在本地准备。** [版本说明](./release-notes-0.2.0.md)
+
+## 0.2.0 本地交付
+
+在 `master` 下从本地标签 `v0.2.0` 对应的提交执行 `DUAL_MIND_RELEASE_REF=v0.2.0 npm run package`。安装包和校验文件存放在 `release/`。[安装说明](./usage.md#安装本地-020-包)
+
+```bash
+(cd release && sha256sum --check dual-mind-0.2.0.vsix.sha256)
+```
 
 ## 0.1.8 本地交付
 

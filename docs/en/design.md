@@ -15,9 +15,11 @@
 **New approved revision:** [Dual-agent planning and acceptance](./execution-cycle-proposal.md), approved 2026-11-20; implemented; see [validation coverage](./execution-cycle-validation.md).
 **Approved and implemented revision:** [Task home, detail, and errors](./task-pages-proposal.md) adds scenes 8–11 for separate home/detail pages, manual start after creation, and consistent bilingual errors. Scenes 8–11 were approved on 2026-11-20 and implemented; scenes 1–7 and their historical descriptions below are preserved.
 
-**Source version 0.1.8 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.1.8.md)
+**Source version 0.2.0 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.2.0.md)
 
-**All 42 SVG/PNG pairs are approved.** Scenes 41–42 were approved December 1, 2026 and cover editor attachments and native file diffs. Actual backgrounds follow the VS Code theme. [Editor integration scenes](../design/v0.0.9/README.md) · [Development log](./development-log.md)
+**46 SVG/PNG pairs, including 4 v0.2.0 development scenes.** Scenes 41–42 were approved December 1, 2026 and cover editor attachments and native file diffs. Actual backgrounds follow the VS Code theme. [Editor integration scenes](../design/v0.0.9/README.md) · [Development log](./development-log.md)
+
+**v0.2.0 development.** Scenes 43–46 cover branch and commit selection, parallel tasks, checkout conflicts and chronological conversation turns. [Proposal](./parallel-tasks-proposal.md)
 
 Each scene is **1440 × 900**, contains editable SVG text and vector elements. Historical scenes mainly use dark palettes; 0.0.7 includes light and dark examples, while implementation always follows the host theme. Early scenes use English labels; later revisions mainly use Simplified Chinese. Each group has explanations in both languages. The SVGs have no embedded images, scripts, external fonts, or external resources. The PNGs are rendered previews.
 
@@ -71,6 +73,15 @@ Each development version folder contains its own SVG/PNG pairs and a README. Sce
 | 40. Request-grouped logs (approved)            | [SVG](../design/v0.0.7/dual-mind-request-grouped-logs-proposal.svg)   | [PNG](../design/v0.0.7/dual-mind-request-grouped-logs-proposal.png)   |
 | 41. Editor context attachment                  | [SVG](../design/v0.0.9/editor-context-proposal.svg)                   | [PNG](../design/v0.0.9/editor-context-proposal.png)                   |
 | 42. Task file diff and artifact navigation     | [SVG](../design/v0.0.9/task-file-diff-proposal.svg)                   | [PNG](../design/v0.0.9/task-file-diff-proposal.png)                   |
+
+### v0.2.0 development scenes
+
+| Scene                                  | Editable source                                | Preview                                        |
+| -------------------------------------- | ---------------------------------------------- | ---------------------------------------------- |
+| 43. Git branch selection               | [SVG](../design/v0.2.0/branch-selection.svg)   | [PNG](../design/v0.2.0/branch-selection.png)   |
+| 44. Parallel tasks in one workspace    | [SVG](../design/v0.2.0/parallel-tasks.svg)     | [PNG](../design/v0.2.0/parallel-tasks.png)     |
+| 45. Checkout and branch name conflicts | [SVG](../design/v0.2.0/checkout-conflict.svg)  | [PNG](../design/v0.2.0/checkout-conflict.png)  |
+| 46. Conversation turns                 | [SVG](../design/v0.2.0/conversation-turns.svg) | [PNG](../design/v0.2.0/conversation-turns.png) |
 
 ## Historical descriptions of scenes 1–7
 
@@ -202,11 +213,11 @@ npm run docs:check
 npm run format:check
 ```
 
-Inspect each rendered image at full size for clipping, missing characters, overlap and alignment. The documentation checker discovers every SVG/PNG pair (currently 42), requires the original baseline scenes 1–7, and checks canvas size, accessible title and description, editable text, static vector elements and matching PNG dimensions. CairoSVG is optional design tooling.
+Inspect each rendered image at full size for clipping, missing characters, overlap and alignment. The documentation checker discovers every SVG/PNG pair (currently 46), requires the original baseline scenes 1–7, and checks canvas size, accessible title and description, editable text, static vector elements and matching PNG dimensions. CairoSVG is optional design tooling.
 
 ## Execution interface in the development branch
 
-Settings categories are API Connections, Defaults, Task execution, Reviewer Roles, Model context and Saved artifacts. Separate Provider/protocol controls expose Chat Completions, Responses, Anthropic Messages and Command Code compatibility access. Titles and primary actions share a compact header, secondary details start collapsed, and context/results expand exclusively. Chat and evidence group by user request and then role, preserving the persistent composer. Evidence uses a roughly 360px column or a drawer capped at 430px below 1100px. One task runs per workspace; see [Usage](./usage.md).
+Settings categories are API Connections, Defaults, Task execution, Reviewer Roles, Model context and Saved artifacts. Separate Provider/protocol controls expose Chat Completions, Responses, Anthropic Messages and Command Code compatibility access. Titles and primary actions share a compact header, secondary details start collapsed, and context/results expand exclusively. Chat and evidence group by user request and then chronological turn, preserving the persistent composer. Evidence uses a roughly 360px column or a drawer capped at 430px below 1100px. See [Usage](./usage.md).
 
 ## Approved additions: November 22, 2026
 

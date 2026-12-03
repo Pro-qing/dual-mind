@@ -104,15 +104,21 @@ export class ExecutionRuntime {
   preview = preview;
   shutdown = shutdown;
   readonly ready: Promise<void>;
-  active?: Active;
-  starting?: string;
-  gitOperationTaskId?: string;
-  gitDone?: Promise<void>;
-  messageAdmission: Promise<unknown> = Promise.resolve();
+  readonly active = new Map<string, Active>();
+  readonly starting = new Set<string>();
+  readonly gitJobs = new Map<string, Promise<void>>();
+  readonly messageAdmission = new Map<string, Promise<unknown>>();
   readonly listeners = new Set<(update: ExecutionUpdate) => void>();
   disposed = false;
-  shutdownUnconfirmed = false;
   readonly unconfirmedRuns = new Set<string>();
+  activeRun(runId: string) {
+    return [...this.active.values()].find((run) => run.summary.id === runId);
+  }
+  hasUnconfirmedRun(taskId: string) {
+    return this.records.runs.some(
+      (run) => run.taskId === taskId && this.unconfirmedRuns.has(run.id),
+    );
+  }
   constructor(
     readonly store: LocalStore,
     readonly workspaces: TaskWorkspaces,
