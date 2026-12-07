@@ -3,10 +3,10 @@ import { acceptanceBlockers } from '../shared/acceptance';
 import { toolPauseCounts } from '../shared/toolOutcome';
 import { RecoveryStore } from './recovery';
 import { OperationError, errorText } from '../shared/errors';
-import { appendFile, mkdir, writeFile, readFile } from 'node:fs/promises';
-import { createReadStream } from 'node:fs';
-import { createInterface } from 'node:readline';
+import { appendFile, mkdir, writeFile, readFile, rm, readdir, rename } from 'node:fs/promises';
+import { JsonLines } from './jsonLines';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import type {
   RunEvent,
   RunSummary,
@@ -20,7 +20,13 @@ import { emptyExecutionConfig, terminalStatuses } from '../shared/execution';
 import type { StateStorage } from '../core/store';
 import { editorContextData } from '../editor/contextData';
 export const executionStorageKey = 'dualMind.execution.v1';
+const summaryFolder = 'run-summaries';
+const runIdPattern = /^[0-9a-f-]{36}$/;
+const configKey = 'dualMind.execution.config';
 export class RunRecords {
+  private readonly persisted = new Map<string, string>();
+  private readonly eventLogs = new JsonLines<RunEvent>();
+  private readonly messageLogs = new JsonLines<TaskMessage>();
   private chain: Promise<unknown> = Promise.resolve();
   config: ExecutionConfig = emptyExecutionConfig();
   runs: RunSummary[] = [];
@@ -29,6 +35,38 @@ export class RunRecords {
     private readonly state: StateStorage,
     private readonly root: () => string | undefined,
   ) {}
+  private async savedSummaries(): Promise<RunSummary[]> {
+    const root = this.root();
+    if (!root) {
+      return [];
+    }
+    const folder = join(root, summaryFolder);
+    const names = await readdir(folder).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') {
+        return [];
+      }
+      throw error;
+    });
+    const runs: RunSummary[] = [];
+    for (const name of names.filter((name) => /^[0-9a-f-]{36}\.json$/.test(name))) {
+      const bytes = await readFile(join(folder, name), 'utf8').catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') {
+            throw error;
+          }
+        },
+      );
+      if (bytes === undefined) {
+        continue;
+      }
+      const run = JSON.parse(bytes) as RunSummary;
+      if (!run || name !== `${run.id}.json` || typeof run.createdAt !== 'string') {
+        throw new OperationError('executionRecordInvalid');
+      }
+      runs.push(run);
+    }
+    return runs;
+  }
   async initialize(hasLiveOwner?: (runId: string) => Promise<boolean>): Promise<void> {
     const stored = this.state.get<{ version: number; config: ExecutionConfig; runs: RunSummary[] }>(
       executionStorageKey,
@@ -37,8 +75,15 @@ export class RunRecords {
     if (stored.version !== 1 || !Array.isArray(stored.runs)) {
       throw new OperationError('executionStorageInvalid');
     }
-    this.config = validateConfig(stored.config);
-    this.runs = structuredClone(stored.runs);
+    this.config = validateConfig(this.state.get(configKey, stored.config));
+    const runs = new Map(stored.runs.map((run) => [run.id, run]));
+    for (const run of await this.savedSummaries()) {
+      runs.set(run.id, run);
+      this.persisted.set(run.id, JSON.stringify(run));
+    }
+    this.runs = structuredClone(
+      [...runs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    );
     const liveRuns = new Set<string>();
     for (const run of this.runs) {
       if (!/^[0-9a-f-]{36}$/.test(run.id) || !Number.isSafeInteger(run.sequence)) {
@@ -68,6 +113,9 @@ export class RunRecords {
       );
     }
     await this.save();
+    if (stored.runs.length || !this.state.get(executionStorageKey, undefined)) {
+      await this.state.update(executionStorageKey, { version: 1, config: stored.config, runs: [] });
+    }
   }
   snapshot() {
     return structuredClone({
@@ -77,8 +125,37 @@ export class RunRecords {
     });
   }
   save(): Promise<void> {
-    const value = { version: 1, ...this.snapshot() };
-    const next = this.chain.then(() => this.state.update(executionStorageKey, value));
+    const snapshot = structuredClone(this.runs);
+    const next = this.chain.then(async () => {
+      for (const run of snapshot) {
+        const value = JSON.stringify(run);
+        if (this.persisted.get(run.id) !== value) {
+          const root = this.root();
+          if (!root || !runIdPattern.test(run.id)) {
+            throw new OperationError('executionStorageUnavailable');
+          }
+          const folder = join(root, summaryFolder);
+          await mkdir(folder, { recursive: true, mode: 0o700 });
+          const temporary = join(folder, `${run.id}.${randomUUID()}.tmp`);
+          try {
+            await writeFile(temporary, value, { flag: 'wx', mode: 0o600 });
+            await rename(temporary, join(folder, `${run.id}.json`));
+          } finally {
+            await rm(temporary, { force: true });
+          }
+          this.persisted.set(run.id, value);
+        }
+      }
+    });
+    this.chain = next.catch(() => undefined);
+    return next;
+  }
+  saveConfig(input: unknown): Promise<void> {
+    const config = validateConfig(input);
+    const next = this.chain.then(async () => {
+      await this.state.update(configKey, config);
+      this.config = config;
+    });
     this.chain = next.catch(() => undefined);
     return next;
   }
@@ -121,40 +198,22 @@ export class RunRecords {
     await this.chain;
     const result: RunEvent[] = [];
     const legacyTurns = new Map<string, { key: string; id: string }>();
-    const stream = createReadStream(join(root, 'runs', `${runId}.jsonl`), { encoding: 'utf8' });
-    const lines = createInterface({ input: stream, crlfDelay: Infinity });
-    try {
-      for await (const line of lines) {
-        let event: RunEvent;
-        try {
-          event = JSON.parse(line) as RunEvent;
-        } catch {
-          continue;
-        }
-        if (event.runId === runId && event.sequence < before) {
-          if (!event.turnId && !['state', 'feedback'].includes(event.kind)) {
-            const request = event.userRequestId ?? '';
-            const key = `${event.agent ?? 'system'}:${event.round ?? ''}`;
-            const previous = legacyTurns.get(request);
-            const turn = previous?.key === key ? previous : { key, id: `legacy:${event.sequence}` };
-            legacyTurns.set(request, turn);
-            event.turnId = turn.id;
-          }
-          result.push(event);
-          if (result.length > limit) {
-            result.shift();
-          }
-        }
+    for (const item of await this.eventLogs.read(join(root, 'runs', `${runId}.jsonl`), true)) {
+      if (item.runId !== runId || item.sequence >= before) {
+        continue;
       }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        throw error;
+      let event = item;
+      if (!event.turnId && !['state', 'feedback'].includes(event.kind)) {
+        const request = event.userRequestId ?? '';
+        const key = `${event.agent ?? 'system'}:${event.round ?? ''}`;
+        const previous = legacyTurns.get(request);
+        const turn = previous?.key === key ? previous : { key, id: `legacy:${event.sequence}` };
+        legacyTurns.set(request, turn);
+        event = { ...event, turnId: turn.id };
       }
-    } finally {
-      lines.close();
-      stream.destroy();
+      result.push(event);
     }
-    return result;
+    return structuredClone(result.slice(-limit));
   }
   private messageFile(taskId: string) {
     if (!/^[0-9a-f-]{36}$/.test(taskId) || !this.root()) {
@@ -163,19 +222,10 @@ export class RunRecords {
     return join(this.root()!, 'conversations', `${taskId}.jsonl`);
   }
   private async readMessages(taskId: string): Promise<TaskMessage[]> {
-    let text: string;
-    try {
-      text = await readFile(this.messageFile(taskId), 'utf8');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        return [];
-      }
-      throw new OperationError('conversationUnavailable');
-    }
     const messages = new Map<string, TaskMessage>();
-    for (const line of text.split('\n').filter(Boolean)) {
-      try {
-        const message = JSON.parse(line) as TaskMessage;
+    try {
+      for (const entry of await this.messageLogs.read(this.messageFile(taskId))) {
+        const message = { ...entry };
         if (
           message.taskId !== taskId ||
           typeof message.id !== 'string' ||
@@ -190,9 +240,9 @@ export class RunRecords {
           message.editorContext = editorContextData(message.editorContext);
         }
         messages.set(message.id, message);
-      } catch {
-        throw new OperationError('conversationUnavailable');
       }
+    } catch {
+      throw new OperationError('conversationUnavailable');
     }
     return [...messages.values()];
   }
@@ -415,15 +465,16 @@ export class RunRecords {
     }
     const events: RunEvent[] = [];
     for (const run of this.runs.filter((r) => r.taskId === taskId && (!runId || r.id === runId))) {
-      events.push(
-        ...(
-          await this.history(
-            run.id,
-            (through ?? Number.MAX_SAFE_INTEGER - 1) + 1,
-            Number.MAX_SAFE_INTEGER,
-          )
-        ).filter((e) => !['feedback', 'state'].includes(e.kind)),
+      const history = await this.history(
+        run.id,
+        (through ?? Number.MAX_SAFE_INTEGER - 1) + 1,
+        Number.MAX_SAFE_INTEGER,
       );
+      for (const event of history) {
+        if (event.kind !== 'feedback' && event.kind !== 'state') {
+          events.push(event);
+        }
+      }
     }
     const grouped = new Map<string, RunEvent>();
     for (const event of events) {
@@ -486,12 +537,35 @@ export class RunRecords {
     return new RecoveryStore(join(root, 'recovery'), runId);
   }
   async removeTask(taskId: string) {
-    for (const run of this.runs.filter((run) => run.taskId === taskId)) {
-      this.initialRequests.delete(run.id);
-      await this.recovery(run.id).remove();
-    }
-    this.runs = this.runs.filter((run) => run.taskId !== taskId);
-    await this.save();
+    const root = this.root();
+    const messageFile = this.messageFile(taskId);
+    const next = this.chain.then(async () => {
+      const ids = new Set(this.runs.filter((run) => run.taskId === taskId).map((run) => run.id));
+      for (const run of await this.savedSummaries()) {
+        if (run.taskId === taskId) {
+          ids.add(run.id);
+        }
+      }
+      for (const id of ids) {
+        if (!/^[0-9a-f-]{36}$/.test(id)) {
+          throw new OperationError('executionRecordInvalid');
+        }
+        await this.recovery(id).remove();
+        const log = join(root!, 'runs', `${id}.jsonl`);
+        await rm(log, { force: true });
+        await rm(join(root!, 'runs', `${id}.json`), { force: true });
+        this.eventLogs.forget(log);
+        this.initialRequests.delete(id);
+        await rm(join(root!, summaryFolder, `${id}.json`), { force: true });
+        this.persisted.delete(id);
+      }
+      await rm(messageFile, { force: true });
+      this.messageLogs.forget(messageFile);
+      this.runs = this.runs.filter((run) => run.taskId !== taskId);
+      this.conversationVersion++;
+    });
+    this.chain = next.catch(() => undefined);
+    await next;
   }
 }
 export function validateConfig(value: unknown): ExecutionConfig {

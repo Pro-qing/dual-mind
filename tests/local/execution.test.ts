@@ -72,8 +72,10 @@ async function setup(
     requirements?: string;
     approve?: boolean;
     slow?: boolean;
+    holdPlanningRequests?: boolean;
     slowWorker?: boolean;
     fixedInitially?: boolean;
+    finishImmediately?: boolean;
     holdReview?: boolean;
     badReviewer?: boolean;
     invalidCommandReference?: boolean;
@@ -313,7 +315,11 @@ async function setup(
         (options.longExchange?.agent === 'worker' ? options.longExchange.turns : 0) -
         (options.autonomous && options.flip ? 1 : 0) -
         (options.badArguments && options.badArguments !== 'always' && count > 1 ? 1 : 0);
-      const step = options.autonomous ? (workerStep - 1) % 3 : (workerStep - 1) % 2;
+      const step = options.finishImmediately
+        ? 1
+        : options.autonomous
+          ? (workerStep - 1) % 3
+          : (workerStep - 1) % 2;
       const injectInvalidCommandReference =
         options.invalidCommandReference &&
         agent === 'worker' &&
@@ -692,6 +698,9 @@ async function setup(
           events.map((e) => `data: ${typeof e === 'string' ? e : JSON.stringify(e)}\n\n`).join(''),
         );
       };
+      if (options.holdPlanningRequests && planning) {
+        return;
+      }
       if (
         ((options.longExchange &&
           agent === options.longExchange.agent &&
@@ -3150,7 +3159,7 @@ for (const flip of [false, true]) {
 }
 
 test('independent tasks run together and stop by run, while a second direct task sees its owner', async (t) => {
-  const h = await setup(t, { readingOnly: true, slow: true });
+  const h = await setup(t, { readingOnly: true, holdPlanningRequests: true });
   const another = async (name: string, git: import('../../src/shared/model').GitStrategy) => {
     return (await h.f.store.dispatch({
       kind: 'task.save',
@@ -3169,7 +3178,11 @@ test('independent tasks run together and stop by run, while a second direct task
     await h.service.request({ kind: 'start', taskId });
   }
   const current = (id: string) => h.service.snapshot().runs.find((run) => run.taskId === id);
-  await waitUntil(() => h.service.snapshot().activities.length === 3);
+  await waitUntil(
+    () =>
+      h.service.snapshot().activities.length === 3 &&
+      [h.task.id, isolated, direct].every((id) => current(id)?.status === 'planning'),
+  );
   assert.equal(new Set([h.task.id, isolated, direct].map((id) => current(id)!.directory)).size, 3);
   await h.service.request({ kind: 'start', taskId: conflict });
   await waitUntil(() => current(conflict)?.status === 'failed');
@@ -3182,4 +3195,96 @@ test('independent tasks run together and stop by run, while a second direct task
   await h.service.request({ kind: 'restart', taskId: conflict });
   await waitUntil(() => current(conflict)?.status === 'planning');
   assert.equal(current(conflict)?.directory, h.repo);
+});
+
+test('the first Worker request after resuming its boundary sees feedback even when it finishes immediately', async (t) => {
+  const h = await setup(t, { readingOnly: true, fixedInitially: true, finishImmediately: true });
+  const runtime = h.service['runtime'];
+  const boundary = runtime.boundary.bind(runtime);
+  let waiting = true;
+  runtime.boundary = async (a, phase) => {
+    if (
+      waiting &&
+      phase === 'worker' &&
+      a.recovery.phase === 'worker' &&
+      Object.keys(a.recovery.budgets).some((key) => key.includes(':worker:'))
+    ) {
+      waiting = false;
+      a.pause = true;
+    }
+    await boundary(a, phase);
+  };
+  await h.service.request({ kind: 'start', taskId: h.task.id });
+  await waitUntil(() => h.records.runs[0]?.status === 'paused');
+  const runId = h.records.runs[0].id;
+  await h.service.request({ kind: 'feedback', runId, text: 'feedback at the worker boundary' });
+  await h.service.request({ kind: 'resume', runId });
+  await waitUntil(() => h.captured.some((item) => item.agent === 'worker'));
+  assert.match(
+    JSON.stringify(h.captured.find((item) => item.agent === 'worker')!.body),
+    /feedback at the worker boundary/,
+  );
+  await waitUntil(() => h.records.runs[0]?.status === 'completed');
+});
+
+test('review preview skips an oversized untracked log and includes other untracked text', async (t) => {
+  const h = await setup(t, { readingOnly: true, slow: true });
+  await h.service.request({ kind: 'start', taskId: h.task.id });
+  await waitUntil(h.hasRequest);
+  const run = h.records.runs[0];
+  await writeFile(join(run.directory!, 'build.log'), Buffer.alloc(2 * 1024 * 1024 + 1, 65));
+  await writeFile(join(run.directory!, 'notes.txt'), 'notes visible');
+  const preview = await h.service.preview(run.id);
+  assert.match(preview, /Skipped build.log: outputTooLarge/);
+  assert.match(preview, /notes visible/);
+  await h.service.stop(run.id);
+});
+
+test('plain task deletion after a paused shutdown recovers its own lease and preserves the direct checkout', async (t) => {
+  const h = await setup(t, { git: { mode: 'current' }, readingOnly: true, slow: true });
+  await h.service.request({ kind: 'start', taskId: h.task.id });
+  await waitUntil(h.hasRequest);
+  const id = h.records.runs[0].id;
+  await h.service.request({ kind: 'pause', runId: id });
+  h.release();
+  await waitUntil(() => h.records.runs[0].status === 'paused');
+  await h.service.shutdown();
+  const service = new ExecutionService(
+    h.f.store,
+    h.workspaces,
+    new RunRecords(h.f.workspace, () => h.storage),
+    h.runner,
+    undefined,
+    undefined,
+    h.python,
+  );
+  t.after(() => service.shutdown());
+  await service.ready;
+  assert.equal(service.snapshot().runs[0].status, 'interrupted');
+  await service.deleteTask(h.task.id);
+  assert.equal(service.snapshot().runs.length, 0);
+  assert.equal((await h.f.store.snapshot()).tasks.length, 0);
+  assert.ok(await readFile(join(h.repo, 'file.txt'), 'utf8'));
+});
+
+test('follow-up defaults to the original pinned commit on a detached checkout', async (t) => {
+  const h = await setup(t, { readingOnly: true });
+  const head = (await h.git.checked(['rev-parse', 'HEAD'], h.repo)).trim();
+  await h.git.checked(['checkout', '--detach', head], h.repo);
+  await h.f.store.dispatch({
+    kind: 'task.save',
+    id: h.task.id,
+    input: taskInput({ git: { mode: 'managed', baseCommit: head } }),
+  });
+  await h.workspaces.prepare(h.task.id, { mode: 'managed', baseCommit: head });
+  const result = await h.service.request({
+    kind: 'task.followup',
+    taskId: h.task.id,
+    operationId: randomUUID(),
+    input: taskInput({ git: { mode: 'managed' } }),
+  });
+  assert.deepEqual(
+    (await h.f.store.snapshot()).tasks.find((task) => task.id === result.createdTaskId)?.git,
+    { mode: 'managed', baseCommit: head },
+  );
 });

@@ -32,6 +32,7 @@ export interface GraphMerge extends RepositoryMergePreview {
     source: string;
     starting?: boolean;
     checkoutUpdated?: boolean;
+    refUpdateStarted?: boolean;
     tree?: string;
   })[];
 }

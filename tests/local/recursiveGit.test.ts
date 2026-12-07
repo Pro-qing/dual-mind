@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, stat, truncate, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { TaskWorkspaces } from '../../src/git/taskWorkspaces';
@@ -493,4 +493,110 @@ test('in-place nested repositories preserve current child work and share checkou
   await parent.binding(parentTask, binding);
   await resumed.release();
   assert.equal((await childWindow.prepare(childTask, { mode: 'current' })).baseCommit, childHead);
+});
+
+test('recursive restore replaces a nested baseline directory with a saved file', async (t) => {
+  const h = await nested(t);
+  await mkdir(join(h.repo, 'notes/sub'), { recursive: true });
+  await writeFile(join(h.repo, 'notes/sub/file.txt'), 'baseline');
+  await h.run('add', 'notes');
+  await h.run('commit', '-m', 'nested notes');
+  const task = await h.task(),
+    work = await h.service.prepare(task),
+    artifacts = h.service.artifacts;
+  await rm(join(work.directory, 'notes'), { recursive: true });
+  await writeFile(join(work.directory, 'notes'), 'replacement');
+  const snapshot = randomUUID();
+  await artifacts.cleanup(task, snapshot, (await artifacts.inspect(task)).token);
+  const restored = await artifacts.restore(await h.task(), randomUUID(), snapshot, 'notes');
+  assert.equal(await readFile(join(restored.directory, 'notes'), 'utf8'), 'replacement');
+});
+
+for (const conflict of [false, true]) {
+  test(
+    conflict
+      ? 'aborting a conflicting recursive merge keeps ignored and untracked preview notes'
+      : 'aborting an untouched recursive publication preserves an external commit',
+    async (t) => {
+      const h = await nested(t),
+        id = await h.task(),
+        work = await h.service.prepare(id),
+        artifacts = h.service.artifacts;
+      await writeFile(join(work.directory, 'file.txt'), 'task version');
+      await artifacts.accept(
+        id,
+        randomUUID(),
+        await (await h.service.files(id, 'reviewer')).fingerprint(),
+      );
+      const committed = await artifacts.commit(
+        id,
+        randomUUID(),
+        (await artifacts.inspect(id)).token,
+        'task version',
+      );
+      if (conflict) {
+        await writeFile(join(h.repo, 'file.txt'), 'external');
+        await h.run('commit', '-am', 'conflict');
+      }
+      const targets = [
+        { path: '', branch: 'main', head: (await h.run('rev-parse', 'HEAD')).trim() },
+      ];
+      const operation = randomUUID();
+      const preview = (
+        await artifacts.graphMergeAction(id, operation, 'preview', committed.token, targets)
+      ).repositoryMerge!;
+      if (conflict) {
+        assert.equal(preview.state, 'conflicted');
+        const directory = await artifacts.mergeDirectory(id, operation, '');
+        await writeFile(join(directory, 'review-notes.txt'), 'user notes');
+        await writeFile(join(directory, '.gitignore'), 'ignored.txt\n');
+        await writeFile(join(directory, 'ignored.txt'), 'ignored notes');
+        const aborted = await artifacts.graphMergeAction(id, operation, 'abort', preview.token);
+        assert.equal(
+          aborted.repositoryMerge?.steps.find((step) => step.path === '')?.directoryRetained,
+          true,
+        );
+        assert.equal(await readFile(join(directory, 'review-notes.txt'), 'utf8'), 'user notes');
+        assert.equal(await readFile(join(directory, 'ignored.txt'), 'utf8'), 'ignored notes');
+      } else {
+        const update = h.f.workspace.update.bind(h.f.workspace);
+        let advance = true;
+        h.f.workspace.update = async (key, value) => {
+          await update(key, value);
+          if (advance && JSON.stringify(value).includes('"state":"publishing"')) {
+            advance = false;
+            await h.run('commit', '--allow-empty', '-m', 'external during publish');
+          }
+        };
+        await assert.rejects(artifacts.graphMergeAction(id, operation, 'publish', preview.token), {
+          code: 'artifactChanged',
+        });
+        const external = await h.run('rev-parse', 'HEAD');
+        const aborted = await artifacts.graphMergeAction(id, operation, 'abort', preview.token);
+        assert.equal(aborted.repositoryMerge?.state, 'aborted');
+        assert.equal(await h.run('rev-parse', 'HEAD'), external);
+      }
+    },
+  );
+}
+
+test('a recursive editor token cannot open text edited during diff collection', async (t) => {
+  const h = await nested(t),
+    id = await h.task(),
+    record = await h.service.prepare(id),
+    artifacts = h.service.artifacts;
+  const file = join(record.directory, leafFile);
+  await writeFile(file, 'first');
+  const listed = await artifacts.fileChanges(id);
+  const read = h.git.checkedBytes.bind(h.git);
+  let changed = false;
+  h.git.checkedBytes = async (...args) => {
+    if (!changed && args[0][0] === 'cat-file') {
+      changed = true;
+      await writeFile(file, 'new content');
+    }
+    return read(...args);
+  };
+  await assert.rejects(artifacts.fileDiff(id, leafFile, listed.token), { code: 'artifactChanged' });
+  assert.equal(changed, true);
 });

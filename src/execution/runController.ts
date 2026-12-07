@@ -31,7 +31,6 @@ import {
   type ReviewResult,
   type CommandEvidence,
 } from '../shared/execution';
-import { validateConfig } from './records';
 import { CommandShutdownError } from './commands';
 import { ProjectEnvironment } from './environment';
 import type { ExecutionRuntime } from './runtime';
@@ -287,18 +286,37 @@ export async function request(
             throw new OperationError('notFound');
           }
           const status = await this.workspaces.artifacts.inspect(action.taskId);
+          const selected = action.input.git?.mode === 'managed' ? action.input.git : undefined;
+          const integrated =
+            status.repositoryMerge?.state === 'integrated'
+              ? status.repositoryMerge.steps.find((step) => !step.path)?.branch
+              : status.merge?.state === 'integrated'
+                ? status.merge.targetBranch
+                : undefined;
+          const pinned = original.git?.mode === 'managed' && original.git.baseCommit;
           const baseBranch =
-            (action.input.git?.mode === 'managed' && action.input.git.baseBranch) ||
-            (status.merge?.state === 'integrated'
-              ? status.merge.targetBranch
-              : status.sourceBranch);
-          const branches = await this.workspaces.branches();
-          if (!branches.branches.includes(baseBranch)) {
+            selected?.baseBranch ??
+            integrated ??
+            (!pinned && !['HEAD', '(detached HEAD)'].includes(status.sourceBranch)
+              ? status.sourceBranch
+              : undefined);
+          const base =
+            selected?.baseCommit || !baseBranch
+              ? {
+                  baseCommit: await this.workspaces.resolveBase(
+                    selected?.baseCommit ?? status.baseCommit,
+                  ),
+                }
+              : { baseBranch };
+          if (
+            'baseBranch' in base &&
+            !(await this.workspaces.branches()).branches.includes(baseBranch!)
+          ) {
             throw new OperationError('artifactChanged');
           }
           await this.store.createDerivedTask(
             id,
-            { ...action.input, git: { mode: 'managed', baseBranch } },
+            { ...action.input, git: { mode: 'managed', ...base } },
             { taskId: action.taskId },
             original,
           );
@@ -312,8 +330,7 @@ export async function request(
     case 'git.base.resolve':
       return { state: this.snapshot(), baseCommit: await this.workspaces.resolveBase(action.hash) };
     case 'config.save':
-      this.records.config = validateConfig(action.config);
-      await this.records.save();
+      await this.records.saveConfig(action.config);
       this.notify();
       break;
     case 'start':
@@ -675,16 +692,21 @@ export async function deleteTask(
     await this.gitJob(taskId, async () => {
       const task = (await this.store.snapshot()).tasks.find((t) => t.id === taskId);
       await this.workspaces.artifacts.cleanup(taskId, cleanup.operationId, cleanup.token, task);
-      await this.store.dispatch({ kind: 'task.delete', id: taskId, confirmed: true });
       await this.records.removeTask(taskId);
+      await this.store.dispatch({ kind: 'task.delete', id: taskId, confirmed: true });
     });
   } else {
     await this.gitJob(taskId, async () => {
       const lease = this.workspaces.claim(taskId);
       try {
-        await lease.extend([]);
-        await this.store.dispatch({ kind: 'task.delete', id: taskId, confirmed: true });
+        const interrupted = new Set(
+          this.records.runs
+            .filter((run) => run.taskId === taskId && run.status === 'interrupted')
+            .map((run) => run.id),
+        );
+        await lease.extend([], interrupted);
         await this.records.removeTask(taskId);
+        await this.store.dispatch({ kind: 'task.delete', id: taskId, confirmed: true });
       } finally {
         await lease.release();
       }
@@ -1341,21 +1363,38 @@ export async function preview(this: ExecutionRuntime, runId: string): Promise<st
   await this.directory(runId);
   const run = this.records.runs.find((item) => item.id === runId)!;
   const reader = await this.workspaces.files(run.taskId, 'reviewer', run.git);
-  let text = await reader.diff();
+  const limit = 8 * 1024 * 1024;
+  const parts = [await reader.diff()];
+  let bytes = Buffer.byteLength(parts[0]);
   const status = (await reader.status()).split('\0');
   for (const entry of status) {
-    if (entry.startsWith('?? ')) {
-      const file = entry.slice(3);
-      text += `\n--- /dev/null\n+++ ${file}\n${(await reader.readFile(file))
-        .split('\n')
-        .map((line) => `+${line}`)
-        .join('\n')}\n`;
+    if (!entry.startsWith('?? ')) {
+      continue;
     }
+    const file = entry.slice(3);
+    let addition: string;
+    try {
+      const contents = await reader.readFile(file);
+      addition = contents.includes('\0')
+        ? `\n[Skipped binary file: ${file}]\n`
+        : `\n--- /dev/null\n+++ ${file}\n+${contents.replaceAll('\n', '\n+')}\n`;
+    } catch (error) {
+      if (
+        !(error instanceof OperationError) ||
+        !['outputTooLarge', 'invalidPath'].includes(error.code)
+      ) {
+        throw error;
+      }
+      addition = `\n[Skipped ${file}: ${error.code}]\n`;
+    }
+    bytes += Buffer.byteLength(addition);
+    if (bytes > limit - 64) {
+      parts.push('\n[Remaining untracked files omitted: preview size limit]\n');
+      break;
+    }
+    parts.push(addition);
   }
-  if (Buffer.byteLength(text) > 8 * 1024 * 1024) {
-    throw new OperationError('diffLimit');
-  }
-  return text || 'No file changes.';
+  return parts.join('') || 'No file changes.';
 }
 export async function shutdown(this: ExecutionRuntime) {
   this.disposed = true;

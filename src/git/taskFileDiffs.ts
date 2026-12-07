@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { isUtf8 } from 'node:buffer';
 import { constants, type Stats } from 'node:fs';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -6,7 +7,6 @@ import {
   taskFileLimit,
   type FileDiffUnavailable,
   type TaskFileChange,
-  type TaskFileChanges,
   type TaskFileDiff,
 } from '../shared/editor';
 import { OperationError } from '../shared/errors';
@@ -29,20 +29,12 @@ interface WorkFile {
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-function text(bytes: Buffer): string | undefined {
-  if (!bytes.includes(0)) {
-    try {
-      return decoder.decode(bytes);
-    } catch {
-      return undefined;
-    }
-  }
-  return undefined;
-}
-
 async function paths(git: GitProcess, args: string[], directory: string): Promise<string[]> {
-  const output = textPaths(await git.checkedBytes(args, directory));
-  return output.split('\0').filter(Boolean);
+  const result: string[] = [];
+  await git.checkedRecords(args, directory, (record) => {
+    result.push(textPaths(record));
+  });
+  return result;
 }
 
 function textPaths(bytes: Buffer): string {
@@ -127,7 +119,7 @@ async function workingFile(directory: string, name: string): Promise<WorkFile | 
       throw new OperationError('artifactChanged');
     }
     return {
-      fingerprint: createHash('sha256').update(bytes).update(fingerprint).digest('hex'),
+      fingerprint,
       executable: Boolean(stat.mode & 0o111),
       bytes,
     };
@@ -201,14 +193,70 @@ async function changedPaths(git: GitProcess, directory: string, commit: string) 
   return { names, renames };
 }
 
+/** Bound each batch by GitProcess's complete-output budget, including object headers. */
+async function* blobGroups(
+  git: GitProcess,
+  directory: string,
+  files: Map<string, TreeFile>,
+  names: string[],
+) {
+  let group: string[] = [],
+    bytes = 0;
+  async function read(group: string[]) {
+    const objects = new Map<string, TreeFile>();
+    for (const name of group) {
+      const file = files.get(name);
+      if (file && regularMode(file.mode) && file.bytes <= taskFileLimit) {
+        objects.set(file.hash, file);
+      }
+    }
+    const blobs = new Map<string, Buffer>();
+    if (objects.size === 1) {
+      const hash = objects.keys().next().value!;
+      blobs.set(hash, await git.checkedBytes(['cat-file', 'blob', hash], directory));
+    } else if (objects.size) {
+      const input = Buffer.from([...objects.keys()].join('\n') + '\n');
+      const data = await git.checkedBytes(['cat-file', '--batch'], directory, undefined, input);
+      let offset = 0;
+      for (const [hash, file] of objects) {
+        const header = Buffer.from(`${hash} blob ${file.bytes}\n`);
+        if (!data.subarray(offset, offset + header.length).equals(header)) {
+          throw new OperationError('editorDiffUnavailable');
+        }
+        offset += header.length;
+        blobs.set(hash, data.subarray(offset, offset + file.bytes));
+        offset += file.bytes;
+        if (data[offset++] !== 10) {
+          throw new OperationError('editorDiffUnavailable');
+        }
+      }
+    }
+    return { group, blobs };
+  }
+  for (const name of names) {
+    const file = files.get(name);
+    const size =
+      file && regularMode(file.mode) && file.bytes <= taskFileLimit ? file.bytes + 96 : 0;
+    if (group.length && (group.length >= 256 || bytes + size > git.maxBytes)) {
+      yield await read(group);
+      group = [];
+      bytes = 0;
+    }
+    group.push(name);
+    bytes += size;
+  }
+  if (group.length) {
+    yield await read(group);
+  }
+}
+
 export async function collectTaskFileDiffs(
   git: GitProcess,
   taskId: string,
   directory: string,
   baseline: string,
   head: string,
-  selected?: string,
-): Promise<{ changes: TaskFileChanges; diff?: TaskFileDiff }> {
+) {
   const { names, renames } = await changedPaths(git, directory, baseline);
   const base = names.size
     ? await baseFiles(git, directory, baseline, names)
@@ -224,58 +272,98 @@ export async function collectTaskFileDiffs(
       names.delete(previous);
     }
   }
-  const files: TaskFileChange[] = [];
-  const stamps: string[] = [];
-  let diff: TaskFileDiff | undefined;
-  for (const name of [...names].sort()) {
-    const previousPath = renames.get(name);
-    const before = base.get(previousPath ?? name);
-    const after = await workingFile(directory, name);
-    if (!before && !after) {
-      continue;
-    }
-    const file: TaskFileChange = {
-      path: name,
-      status: previousPath ? 'renamed' : !before ? 'added' : !after ? 'deleted' : 'modified',
-      ...(previousPath ? { previousPath } : {}),
-    };
-    let original = '';
-    let modified = '';
-    if ((before && !regularMode(before.mode)) || after?.unavailable === 'notRegular') {
-      file.unavailable = 'notRegular';
-    } else if ((before && before.bytes > taskFileLimit) || after?.unavailable === 'tooLarge') {
-      file.unavailable = 'tooLarge';
-    } else {
-      const oldBytes = before
-        ? await git.checkedBytes(['cat-file', 'blob', before.hash], directory)
-        : Buffer.alloc(0);
-      const newBytes = after?.bytes ?? Buffer.alloc(0);
-      if (
-        before &&
-        after &&
-        !previousPath &&
-        (before.mode === '100755') === after.executable &&
-        oldBytes.equals(newBytes)
-      ) {
+  const versions = new Map<string, DiffVersion>();
+  const ordered = [...names].sort();
+  const originals = new Map(
+    ordered.flatMap((name) => {
+      const file = base.get(renames.get(name) ?? name);
+      return file ? [[name, file] as const] : [];
+    }),
+  );
+  for await (const { group, blobs } of blobGroups(git, directory, originals, ordered)) {
+    for (const name of group) {
+      const previousPath = renames.get(name);
+      const before = originals.get(name);
+      const after = await workingFile(directory, name);
+      if (!before && !after) {
         continue;
       }
-      const oldText = text(oldBytes);
-      const newText = text(newBytes);
-      if (oldText === undefined || newText === undefined) {
-        file.unavailable = 'binary';
+      const file: TaskFileChange = {
+        path: name,
+        status: previousPath ? 'renamed' : !before ? 'added' : !after ? 'deleted' : 'modified',
+        ...(previousPath ? { previousPath } : {}),
+      };
+      if ((before && !regularMode(before.mode)) || after?.unavailable === 'notRegular') {
+        file.unavailable = 'notRegular';
+      } else if ((before && before.bytes > taskFileLimit) || after?.unavailable === 'tooLarge') {
+        file.unavailable = 'tooLarge';
       } else {
-        original = oldText;
-        modified = newText;
+        const oldBytes = before ? blobs.get(before.hash)! : Buffer.alloc(0);
+        const newBytes = after?.bytes ?? Buffer.alloc(0);
+        if (
+          before &&
+          after &&
+          !previousPath &&
+          (before.mode === '100755') === after.executable &&
+          oldBytes.equals(newBytes)
+        ) {
+          continue;
+        }
+        if (
+          oldBytes.includes(0) ||
+          newBytes.includes(0) ||
+          !isUtf8(oldBytes) ||
+          !isUtf8(newBytes)
+        ) {
+          file.unavailable = 'binary';
+        }
       }
-    }
-    files.push(file);
-    stamps.push(after?.fingerprint ?? 'missing');
-    if (name === selected && !file.unavailable) {
-      diff = { file, original, modified };
+      versions.set(name, {
+        file,
+        head,
+        before,
+        fingerprint: after?.fingerprint,
+        digest: digest(after?.bytes),
+      });
     }
   }
   return {
-    changes: { files, token: artifactHash({ taskId, directory, baseline, head, files, stamps }) },
-    diff,
+    versions,
+    token: artifactHash([taskId, directory, baseline, head, [...versions.values()]]),
+  };
+}
+
+export interface DiffVersion {
+  file: TaskFileChange;
+  head: string;
+  before?: TreeFile;
+  fingerprint?: string;
+  digest?: string;
+}
+
+function digest(bytes?: Buffer) {
+  return bytes && createHash('sha256').update(bytes).digest('hex');
+}
+
+export async function readTaskFileDiff(
+  git: GitProcess,
+  directory: string,
+  name: string,
+  version: DiffVersion,
+): Promise<TaskFileDiff> {
+  if (version.file.unavailable) {
+    throw new OperationError('editorDiffUnavailable');
+  }
+  const original = version.before
+    ? await git.checkedBytes(['cat-file', 'blob', version.before.hash], directory)
+    : Buffer.alloc(0);
+  const after = await workingFile(directory, name);
+  if (after?.fingerprint !== version.fingerprint || digest(after?.bytes) !== version.digest) {
+    throw new OperationError('artifactChanged');
+  }
+  return {
+    file: version.file,
+    original: decoder.decode(original),
+    modified: decoder.decode(after?.bytes),
   };
 }

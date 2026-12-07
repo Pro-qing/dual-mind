@@ -212,8 +212,8 @@ export class RoleContext {
     this.checkpoint = checkpoint;
     this.summary = summary.text;
     // An explicit model/window change gets a fresh request budget; factual memory remains valid.
-    this.tokenRatio = checkpoint.tokenRatio;
     if (checkpoint.endpoint === this.endpointIdentity()) {
+      this.tokenRatio = checkpoint.tokenRatio;
       this.inputBudget = Math.min(this.inputBudget, checkpoint.inputBudget);
     }
   }

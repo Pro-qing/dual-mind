@@ -20,6 +20,7 @@ import {
 } from './graphMerge';
 import { cleanupGraph, restoreGraph, verifyGraphSnapshot } from './graphSnapshots';
 import {
+  verifyGraph,
   repositoryForPath,
   relativeToRepository,
   repositoryPath,
@@ -43,7 +44,7 @@ import { GitProcess } from './process';
 import { localPathKey, sameLocalPath } from './pathIdentity';
 import { serialized } from './taskWorkspaces';
 import { checkoutResources, type WorkspaceClaim, type WorkspaceResource } from './workspaceClaims';
-import { collectTaskFileDiffs } from './taskFileDiffs';
+import { collectTaskFileDiffs, readTaskFileDiff, type DiffVersion } from './taskFileDiffs';
 import {
   artifactHash,
   artifactPath,
@@ -461,8 +462,14 @@ export class TaskArtifacts {
       };
     });
   }
+  // Keep only metadata for the last few manifests. An evicted token can be rebuilt from disk.
+  private readonly diffManifests = new Map<
+    string,
+    { binding: string; versions: Map<string, DiffVersion> }
+  >();
+
   async fileChanges(taskId: string) {
-    return this.locked(taskId, async (record) => (await this.fileDiffs(record)).changes);
+    return this.locked(taskId, (record) => this.listDiffs(record));
   }
   async fileDiff(taskId: string, filename: string, token: string) {
     if (typeof filename !== 'string' || filename.length > 4096) {
@@ -470,87 +477,118 @@ export class TaskArtifacts {
     }
     return this.locked(taskId, async (record) => {
       artifactPath(record.directory, filename);
-      const { changes, diff } = await this.fileDiffs(record, filename);
-      this.checkToken(changes.token, token);
-      if (!diff) {
+      const binding = artifactHash(record);
+      let manifest = this.diffManifests.get(token);
+      if (!manifest || manifest.binding !== binding) {
+        const changes = await this.listDiffs(record);
+        this.checkToken(changes.token, token);
+        manifest = this.diffManifests.get(token)!;
+      }
+      const version = manifest.versions.get(filename);
+      if (!version) {
         throw new OperationError('editorDiffUnavailable');
       }
+      const repo = record.graph && repositoryForPath(record.graph.repositories, filename);
+      const directory = repo?.checkout?.directory ?? record.directory;
+      const verify = async () => {
+        if (record.graph && repo) {
+          await verifyGraph(this.git, {
+            ...record,
+            headCommit: undefined,
+            graph: { ...record.graph, repositories: [repo] },
+          });
+        } else if (!(await this.directory(record))) {
+          throw new OperationError('artifactChanged');
+        }
+        if ((await this.head(directory)) !== version.head) {
+          throw new OperationError('artifactChanged');
+        }
+      };
+      await verify();
+      const diff = await readTaskFileDiff(
+        this.git,
+        directory,
+        repo ? relativeToRepository(repo, filename) : filename,
+        version,
+      );
+      await verify();
       return diff;
     });
   }
-  private async fileDiffs(record: TaskGitWorkspace, filename?: string) {
+  private async listDiffs(record: TaskGitWorkspace) {
     if (record.lifecycle === 'cleaned') {
       throw new OperationError('workspaceArchived');
     }
+    const versions = new Map<string, DiffVersion>();
+    const tokens: string[] = [];
     if (record.graph) {
-      const state = await graphCurrent(this.graphContext(record));
-      const selected =
-        filename === undefined ? undefined : repositoryForPath(record.graph.repositories, filename);
-      const files = [];
-      let diff;
-      for (const delta of state.deltas) {
-        const local =
-          selected === delta.repo && filename
-            ? relativeToRepository(delta.repo, filename)
-            : undefined;
+      const binding = { ...record, headCommit: undefined };
+      await verifyGraph(this.git, binding);
+      for (const repo of record.graph.repositories) {
+        const directory = repo.checkout!.directory;
+        const head = await this.head(directory);
         const result = await collectTaskFileDiffs(
           this.git,
           record.taskId,
-          delta.directory,
-          delta.repo.baseCommit,
-          delta.head,
-          local,
+          directory,
+          repo.baseCommit,
+          head,
         );
-        for (const file of result.changes.files) {
-          files.push({
-            ...file,
-            path: repositoryPath(delta.repo, file.path),
-            ...(file.previousPath
-              ? { previousPath: repositoryPath(delta.repo, file.previousPath) }
-              : {}),
-          });
+        if ((await this.head(directory)) !== head) {
+          throw new OperationError('artifactChanged');
         }
-        if (result.diff) {
-          diff = {
-            ...result.diff,
+        tokens.push(result.token);
+        for (const [local, version] of result.versions) {
+          const name = repositoryPath(repo, local);
+          versions.set(name, {
+            ...version,
             file: {
-              ...result.diff.file,
-              path: filename!,
-              ...(result.diff.file.previousPath
-                ? { previousPath: repositoryPath(delta.repo, result.diff.file.previousPath) }
+              ...version.file,
+              path: name,
+              ...(version.file.previousPath
+                ? { previousPath: repositoryPath(repo, version.file.previousPath) }
                 : {}),
             },
-          };
+          });
         }
       }
-      return { changes: { token: graphArtifactToken(record, state.revision), files }, diff };
+      await verifyGraph(this.git, binding);
+    } else {
+      if (!(await this.directory(record)) || !validCommit(record.baseCommit)) {
+        throw new OperationError('artifactChanged');
+      }
+      const head = await this.head(record.directory);
+      if (
+        (
+          await this.git.run(
+            ['merge-base', '--is-ancestor', record.baseCommit, head],
+            record.directory,
+          )
+        ).code
+      ) {
+        throw new OperationError('artifactChanged');
+      }
+      const result = await collectTaskFileDiffs(
+        this.git,
+        record.taskId,
+        record.directory,
+        record.baseCommit,
+        head,
+      );
+      if (!(await this.directory(record)) || (await this.head(record.directory)) !== head) {
+        throw new OperationError('artifactChanged');
+      }
+      tokens.push(result.token);
+      for (const [name, version] of result.versions) {
+        versions.set(name, version);
+      }
     }
-    if (!(await this.directory(record)) || !validCommit(record.baseCommit)) {
-      throw new OperationError('artifactChanged');
+    const token = artifactHash([record.taskId, tokens]);
+    this.diffManifests.set(token, { binding: artifactHash(record), versions });
+    if (this.diffManifests.size > 12) {
+      this.diffManifests.delete(this.diffManifests.keys().next().value!);
     }
-    const head = await this.head(record.directory);
-    if (
-      (
-        await this.git.run(
-          ['merge-base', '--is-ancestor', record.baseCommit, head],
-          record.directory,
-        )
-      ).code
-    ) {
-      throw new OperationError('artifactChanged');
-    }
-    const result = await collectTaskFileDiffs(
-      this.git,
-      record.taskId,
-      record.directory,
-      record.baseCommit,
-      head,
-      filename,
-    );
-    if (!(await this.directory(record)) || (await this.head(record.directory)) !== head) {
-      throw new OperationError('artifactChanged');
-    }
-    return result;
+    return { token, files: [...versions.values()].map((version) => version.file) };
   }
   private async inspectRecord(record: TaskGitWorkspace): Promise<TaskArtifactStatus> {
     if (record.graph) {
@@ -771,7 +809,11 @@ export class TaskArtifacts {
       throw new OperationError('artifactStorage');
     }
     if (!(await exists(expected))) {
-      if (allowGone && ['integrated', 'aborted', 'preparing'].includes(merge.state)) {
+      if (
+        allowGone &&
+        merge.temporary &&
+        ['integrated', 'aborted', 'preparing', 'merging'].includes(merge.state)
+      ) {
         return false;
       }
       throw new OperationError('artifactChanged');
@@ -1007,8 +1049,38 @@ export class TaskArtifacts {
       if (['integrated', 'aborted'].includes(merge.state)) {
         return this.inspectRecord(record);
       }
-      await this.validateMergeDirectory(record, merge);
-      const pending = await this.ref(merge.directory, 'MERGE_HEAD');
+      const present = await this.validateMergeDirectory(record, merge, action === 'abort');
+      const pending = present ? await this.ref(merge.directory, 'MERGE_HEAD') : undefined;
+      if (action === 'abort' && !pending && ['preparing', 'merging'].includes(merge.state)) {
+        const target = await this.ref(record.repository, `refs/heads/${merge.targetBranch}`);
+        if (!target) {
+          throw new OperationError('artifactChanged');
+        }
+        const source = await this.git.run(
+          ['merge-base', '--is-ancestor', merge.sourceHead, target],
+          record.repository,
+        );
+        if (source.code === 1) {
+          merge.state = 'aborted';
+        } else if (
+          source.code === 0 &&
+          (
+            await this.git.run(
+              ['merge-base', '--is-ancestor', merge.targetHead, target],
+              record.repository,
+            )
+          ).code === 0
+        ) {
+          merge.state = 'integrated';
+          merge.resultHead = target;
+          merge.verificationRequired = true;
+        } else {
+          throw new OperationError('artifactChanged');
+        }
+        await this.save(entry);
+        await this.removeIntegration(record, entry);
+        return this.inspectRecord(record);
+      }
       if (!pending) {
         return this.checkMergeRecord(record, entry);
       }
@@ -1170,6 +1242,46 @@ export class TaskArtifacts {
       await this.git.checked(['update-ref', '-d', ref, snapshot.head], record.repository);
     }
   }
+  private async verifyPreservation(directory: string, files: ArtifactFile[]) {
+    const regular = files.filter((file) => file.kind === 'file');
+    const batch = Math.max(1, Math.min(512, Math.floor(this.git.maxBytes / 65)));
+    for (let i = 0; i < regular.length; i += batch) {
+      const group = regular.slice(i, i + batch);
+      // --stdin-paths accepts C-quoted byte strings, including paths with embedded newlines.
+      const input =
+        group
+          .map(
+            ({ path }) =>
+              '"' +
+              [...Buffer.from(path)]
+                .map((byte) =>
+                  byte >= 32 && byte < 127 && byte !== 34 && byte !== 92
+                    ? String.fromCharCode(byte)
+                    : '\\' + byte.toString(8).padStart(3, '0'),
+                )
+                .join('') +
+              '"',
+          )
+          .join('\n') + '\n';
+      const hashes = (
+        await this.git.checkedBytes(
+          ['hash-object', '--stdin-paths'],
+          directory,
+          undefined,
+          Buffer.from(input),
+        )
+      )
+        .toString()
+        .trimEnd()
+        .split('\n');
+      if (
+        hashes.length !== group.length ||
+        group.some((file, index) => file.hash !== hashes[index])
+      ) {
+        throw new OperationError('artifactPreservation');
+      }
+    }
+  }
   async cleanup(taskId: string, operationId: string, token: string, task?: TaskDraft) {
     identity(operationId);
     const resources = async (record: TaskGitWorkspace) =>
@@ -1217,20 +1329,7 @@ export class TaskArtifacts {
             throw new OperationError('artifactUnsafe');
           }
           // Fail before recording cleanup intent when Git attributes would change user bytes.
-          for (const file of current.files) {
-            if (file.kind !== 'file') {
-              continue;
-            }
-            const normalized = (
-              await this.git.checked(
-                ['hash-object', `--path=${file.path}`, '--', file.path],
-                record.directory,
-              )
-            ).trim();
-            if (normalized !== file.hash) {
-              throw new OperationError('artifactPreservation');
-            }
-          }
+          await this.verifyPreservation(record.directory, current.files);
         }
         const registration = (await this.registrations(record.repository)).find((entry) =>
           sameLocalPath(path.resolve(entry.directory), record.directory),
@@ -1309,26 +1408,13 @@ export class TaskArtifacts {
               throw new OperationError('artifactChanged');
             }
             if (
-              !sameFiles(current.files, snapshot.files) ||
+              !sameFiles(current.files, snapshot.files, Boolean(snapshot.delta)) ||
               artifactHash(current.excluded) !== artifactHash(snapshot.excluded)
             ) {
               throw new OperationError('artifactChanged');
             }
             // Detect text/eol/encoding transformations before stash can clear the working copy.
-            for (const file of snapshot.files) {
-              if (file.kind !== 'file') {
-                continue;
-              }
-              const normalized = (
-                await this.git.checked(
-                  ['hash-object', `--path=${file.path}`, '--', file.path],
-                  record.directory,
-                )
-              ).trim();
-              if (normalized !== file.hash) {
-                throw new OperationError('artifactPreservation');
-              }
-            }
+            await this.verifyPreservation(record.directory, snapshot.files);
             const args = [
               'stash',
               'push',
@@ -1402,7 +1488,7 @@ export class TaskArtifacts {
           );
           if (
             (await this.head(record.directory)) !== snapshot.head ||
-            !sameFiles(remaining.files, entry.cleanup.residual ?? []) ||
+            !sameFiles(remaining.files, entry.cleanup.residual ?? [], Boolean(snapshot.delta)) ||
             artifactHash(remaining.excluded) !== artifactHash(snapshot.excluded)
           ) {
             throw new OperationError('artifactChanged');
@@ -1530,7 +1616,11 @@ export class TaskArtifacts {
       const indexMatches =
         !snapshot.delta ||
         (await this.git.checked(['write-tree'], registered.directory)).trim() === snapshot.index;
-      if ((!sameFiles(current.files, snapshot.files) || !indexMatches) && snapshot.stash) {
+      if (
+        (!sameFiles(current.files, snapshot.files, Boolean(snapshot.delta), false) ||
+          !indexMatches) &&
+        snapshot.stash
+      ) {
         const baseline = snapshot.delta
           ? new Map()
           : await treeFiles(this.git, registered.directory, snapshot.head);
@@ -1560,7 +1650,7 @@ export class TaskArtifacts {
       );
       if (
         !snapshot.missingDirectory &&
-        (!sameFiles(restored.files, snapshot.files) ||
+        (!sameFiles(restored.files, snapshot.files, Boolean(snapshot.delta)) ||
           (snapshot.delta &&
             (await this.git.checked(['write-tree'], registered.directory)).trim() !==
               snapshot.index))

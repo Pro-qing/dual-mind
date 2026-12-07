@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   chmod,
   copyFile,
+  readdir,
   readlink,
   realpath,
   rename,
@@ -319,6 +320,20 @@ async function verifyRemaining(
   }
 }
 
+async function removeEmptyDirectory(directory: string): Promise<void> {
+  if (!sameLocalPath(await realpath(directory), directory)) {
+    throw new OperationError('artifactRestorePartial', undefined, directory);
+  }
+  for (const child of await readdir(directory, { withFileTypes: true })) {
+    const target = path.join(directory, child.name);
+    if (!child.isDirectory()) {
+      throw new OperationError('artifactRestorePartial', undefined, target);
+    }
+    await removeEmptyDirectory(target);
+  }
+  await rmdir(directory);
+}
+
 export async function restoreGraph(context: GraphArtifactContext, snapshot: SavedArtifact) {
   const { git, record, entry } = context;
   for (const repo of record.graph!.repositories) {
@@ -335,19 +350,30 @@ export async function restoreGraph(context: GraphArtifactContext, snapshot: Save
     if (fileManifest(capture.files) === fileManifest(saved.files) && index === saved.index) {
       continue;
     }
+    const expectedFiles = new Map(saved.files.map((item) => [item.path, item]));
+    const unexpected = capture.files.find((file) => {
+      const expected = expectedFiles.get(file.path);
+      return !expected || artifactHash(expected) !== artifactHash(file);
+    });
     if (
-      (index !== saved.index && index !== (await gitRef(git, directory, 'HEAD^{tree}'))) ||
-      capture.files.some((file) => {
-        const expected = saved.files.find((item) => item.path === file.path);
-        return !expected || artifactHash(expected) !== artifactHash(file);
-      })
+      unexpected ||
+      (index !== saved.index && index !== (await gitRef(git, directory, 'HEAD^{tree}')))
     ) {
-      throw new OperationError('artifactRestorePartial');
+      throw new OperationError('artifactRestorePartial', undefined, unexpected?.path);
     }
     const root = snapshotRoot(saved.objects, snapshot.id);
     // Remove files first so a baseline directory can be replaced by a file, and vice versa.
     for (const file of saved.files.filter((item) => item.kind === 'missing')) {
       const target = artifactPath(directory, file.path);
+      const parent = path.dirname(target);
+      const actual = await realpath(parent).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') {
+          throw error;
+        }
+      });
+      if (!actual || !sameLocalPath(actual, parent)) {
+        continue;
+      }
       const stat = await optionalStat(target);
       if (stat && !stat.isDirectory()) {
         await unlink(target);
@@ -368,7 +394,7 @@ export async function restoreGraph(context: GraphArtifactContext, snapshot: Save
           await chmod(temporary, file.mode);
         }
         if ((await optionalStat(target))?.isDirectory()) {
-          await rmdir(target);
+          await removeEmptyDirectory(target);
         }
         await rename(temporary, target);
       } finally {

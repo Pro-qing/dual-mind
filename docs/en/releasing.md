@@ -2,7 +2,15 @@
 
 [简体中文](../zh/releasing.md) · [Documentation](./README.md)
 
-**Source version 0.2.0 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.2.0.md)
+**Source version 0.2.1 · Prepared locally on December 7, 2026.** [Version notes](./release-notes-0.2.1.md)
+
+## Local 0.2.1 delivery
+
+Build the locally tagged `v0.2.1` commit on `master` with `DUAL_MIND_RELEASE_REF=v0.2.1 npm run package`. The VSIX and its checksum are stored in `release/`. [Installation](./usage.md#install-the-local-021-package)
+
+```bash
+(cd release && sha256sum --check dual-mind-0.2.1.vsix.sha256)
+```
 
 ## Local 0.2.0 delivery
 

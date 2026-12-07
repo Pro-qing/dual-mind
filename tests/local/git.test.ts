@@ -1,5 +1,6 @@
 import { taskBranchSlug, taskBranchName, branchSuffixLengths } from '../../src/git/branchNames';
-import { realpath } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { realpath, readdir } from 'node:fs/promises';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { getEventListeners } from 'node:events';
@@ -850,4 +851,40 @@ test('a custom branch from an exact commit preserves the source index and displa
   const detached = await h.service.prepare(await h.task(), { mode: 'current' });
   assert.equal(detached.baseCommit, base);
   assert.equal(detached.branch, '(detached HEAD)');
+});
+
+test('holding a recovered run repeatedly consolidates its lease and only its interrupted run can delete it', async (t) => {
+  const h = await harness(t),
+    id = await h.task(),
+    run = randomUUID(),
+    directory = join(h.storage, 'resource-claims');
+  for (let i = 0; i < 3; i++) {
+    const lease = h.service.claim(id, 'paused', run);
+    await lease.extend([{ directory: h.repo }]);
+    await lease.release(true);
+    assert.equal((await readdir(directory)).length, 1);
+  }
+  await assert.rejects(h.service.claim(id).extend([], new Set([randomUUID()])), {
+    code: 'workspaceOccupied',
+  });
+  const deletion = h.service.claim(id);
+  await deletion.extend([], new Set([run]));
+  await deletion.release();
+  assert.deepEqual(await readdir(directory), []);
+});
+
+test('trusted storage accepts aliased ancestors, and a parent branch blocks generated child refs', async (t) => {
+  const h = await harness(t),
+    alias = join(h.root, 'alias');
+  await symlink(h.storage, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const service = new TaskWorkspaces(
+    { ...h.ports, storageRoot: () => join(alias, 'storage') },
+    h.git,
+  );
+  const id = await h.task(),
+    record = await service.prepare(id);
+  assert.ok(record.directory.startsWith(join(h.storage, 'storage')));
+  const other = await harness(t);
+  await other.run('branch', 'dualmind');
+  await assert.rejects(other.service.prepare(await other.task()), { code: 'workspaceConflict' });
 });

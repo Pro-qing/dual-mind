@@ -55,6 +55,19 @@ jobs:
       - name: Verify real bilingual Webview / 验证真实双语界面
         if: matrix.vscode == 'stable'
         run: xvfb-run -a npm run test:ui
+      - name: Exercise pagination, focus and derived-task retry on the minimum host
+        if: matrix.vscode == '1.100.0'
+        run: xvfb-run -a npm run test:ui
+        env:
+          DUAL_MIND_UI_SMOKE: '1'
+      - name: Upload Webview failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: webview-failure-${{ matrix.vscode }}
+          path: .vscode-test/ui-validation/**/failure*.png
+          include-hidden-files: true
+          if-no-files-found: ignore
       - name: Verify local VSIX packaging / 验证本地打包
         if: matrix.vscode == 'stable'
         run: npm run package

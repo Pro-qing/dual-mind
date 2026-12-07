@@ -65,21 +65,33 @@ export async function repositoryIdentity(
   ) {
     return undefined;
   }
-  const resolve = (flag: string) => git.run(['rev-parse', flag], directory, signal);
-  const paths = await Promise.all([
-    resolve('--show-toplevel'),
-    resolve('--absolute-git-dir'),
-    resolve('--git-common-dir'),
-  ]).catch((error: unknown) => {
-    if (error instanceof GitTaskError && error.code === 'gitFailed') {
-      return undefined;
-    }
-    throw error;
-  });
-  if (!paths || paths.some((result) => result.code)) {
+  const query = await git
+    .run(
+      ['rev-parse', '--show-toplevel', '--absolute-git-dir', '--git-common-dir'],
+      directory,
+      signal,
+    )
+    .catch((error: unknown) => {
+      if (error instanceof GitTaskError && error.code === 'outputTooLarge') {
+        return { code: 0, stdout: '' };
+      }
+      if (error instanceof GitTaskError && error.code === 'gitFailed') {
+        return undefined;
+      }
+      throw error;
+    });
+  if (!query || query.code) {
     return undefined;
   }
-  const [top, gitDir, commonDir] = paths.map((result) => result.stdout.replace(/\r?\n$/, ''));
+  const paths = query.stdout.replace(/\r?\n$/, '').split(/\r?\n/);
+  // Git prints raw paths here. Query separately when a path itself contains a newline.
+  if (paths.length !== 3) {
+    paths.length = 0;
+    for (const flag of ['--show-toplevel', '--absolute-git-dir', '--git-common-dir']) {
+      paths.push((await git.checked(['rev-parse', flag], directory, signal)).replace(/\r?\n$/, ''));
+    }
+  }
+  const [top, gitDir, commonDir] = paths;
   if (!top || !gitDir || !commonDir || !sameLocalPath(top, directory)) {
     return undefined;
   }

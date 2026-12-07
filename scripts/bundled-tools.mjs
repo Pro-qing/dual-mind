@@ -236,7 +236,7 @@ export async function downloadAsset(asset, fetcher = fetch) {
         parts.push(value);
       }
     } finally {
-      await reader.cancel();
+      await reader.cancel().catch(() => undefined);
       reader.releaseLock();
     }
     const result = Buffer.concat(parts);

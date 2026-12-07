@@ -3,14 +3,15 @@ import { verifyReviewScenes } from './verify-review-scenes.mjs';
 import { _electron } from 'playwright-core';
 import { downloadAndUnzipVSCode } from '@vscode/test-electron';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, readFile, appendFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { resolve, join, dirname } from 'node:path';
+import { resolve, join, dirname, basename } from 'node:path';
 
 const root = process.cwd();
+const smoke = process.env.DUAL_MIND_UI_SMOKE === '1';
 const executable =
   process.env.VSCODE_TEST_EXECUTABLE ||
   (await downloadAndUnzipVSCode(process.env.VSCODE_TEST_VERSION || 'stable'));
@@ -1056,6 +1057,55 @@ async function validateInterface() {
   await f.getByRole('status').filter({ hasText: 'Completed — acceptance passed' }).waitFor();
   assert.equal(workerTurns, 6);
   assert.equal(reviewTurns, 3);
+  if (smoke) {
+    await click(f, 'Task artifacts');
+    const directory = await f.locator('.artifact-facts dd').first().innerText();
+    const taskId = basename(directory);
+    const messages = join(dirname(dirname(dirname(directory))), 'conversations');
+    await mkdir(messages, { recursive: true });
+    const rows = Array.from({ length: 45 }, (_, i) =>
+      JSON.stringify({
+        id: `pagination-${i}`,
+        taskId,
+        role: 'user',
+        kind: 'message',
+        status: 'handled',
+        text: `Pagination record ${i}`,
+        time: new Date(1600000000000 + i).toISOString(),
+      }),
+    );
+    await appendFile(join(messages, `${taskId}.jsonl`), rows.join('\n') + '\n');
+    await click(f, 'Back to home');
+    await click(f, 'Persistent UI task');
+    const earlier = f.locator('.chat-messages').getByRole('button', { name: 'Older records' });
+    await earlier.click();
+    await earlier.waitFor({ state: 'hidden' });
+    const artifactsButton = f.getByRole('button', { name: 'Task artifacts', exact: true });
+    if ((await artifactsButton.getAttribute('aria-expanded')) !== 'true') {
+      await artifactsButton.click();
+    }
+    await click(f, 'Create follow-up task');
+    const dialog = f.getByRole('dialog', { name: 'Create follow-up task' });
+    const name = dialog.getByLabel('Task name', { exact: false });
+    assert.ok(await name.evaluate((input) => input === document.activeElement));
+    const create = dialog.getByRole('button', { name: 'Create task', exact: true });
+    await create.focus();
+    await create.press('Tab');
+    assert.ok(
+      await dialog
+        .getByRole('button', { name: 'Close', exact: true })
+        .evaluate((button) => button === document.activeElement),
+    );
+    await name.fill('');
+    await create.click();
+    await dialog.getByRole('alert').waitFor();
+    assert.ok(await name.isEditable());
+    await name.fill('Retried follow-up');
+    await create.click();
+    await f.getByRole('heading', { name: 'Retried follow-up', exact: true }).waitFor();
+    console.log(`Pagination, modal focus and derived-task retry passed on VS Code ${version}`);
+    return;
+  }
   const turnHeadings = () =>
     f.locator('.chat-messages [data-request-id^="initial:"] .request-role-heading');
   await turnHeadings().filter({ hasText: 'Reviewer · Round 2' }).waitFor();
@@ -1922,6 +1972,10 @@ try {
 }
 
 // Resource-conscious callers may run the native suite separately.
-if (process.env.DUAL_MIND_SKIP_NATIVE_UI !== '1' && process.env.DUAL_MIND_UI_REVIEW_ONLY !== '1') {
+if (
+  !smoke &&
+  process.env.DUAL_MIND_SKIP_NATIVE_UI !== '1' &&
+  process.env.DUAL_MIND_UI_REVIEW_ONLY !== '1'
+) {
   await import('./verify-sidebar.mjs');
 }

@@ -2,6 +2,11 @@
 
 [简体中文](../zh/development-log.md) · [Development guide](./development.md)
 
+## 2026-12-07 — v0.2.1 snapshot and integration recovery
+
+- Regression tests cover unstaged deletions, nested directory replacement, retained merge previews, interrupted workspace claims and editor diff tokens invalidated during a read. [Version notes](./release-notes-0.2.1.md)
+- On Node.js 24.22.3, `npm run check` passed 22 environment tests, 7 bundled-tool tests and 399 local tests. The Linux run skipped two Windows-specific cases. VS Code 1.100.0 passed all three extension-host tests and the Webview checks for pagination, modal focus and derived-task retry.
+
 ## 2026-12-03 — v0.2.0 branches, parallel tasks and conversation turns
 
 - In-place starts retain the current branch, index and submodule progress. Independent checkouts support custom branch names and pinned local commits. Artifacts distinguish changes present at start from changes made during the run.

@@ -1,3 +1,5 @@
+import { validCustomBranch } from './branchNames';
+import type { GitProcess } from './process';
 import * as path from 'node:path';
 import type { RepositoryMergeTarget } from '../shared/artifacts';
 import { OperationError } from '../shared/errors';
@@ -122,7 +124,7 @@ async function checkMergeResult(
 }
 
 function validateBranch(branch: string) {
-  if (typeof branch !== 'string' || !branch || branch.startsWith('-') || branch.length > 1024) {
+  if (!validCustomBranch(branch)) {
     throw new OperationError('invalidExecution');
   }
   return `refs/heads/${branch}`;
@@ -181,6 +183,7 @@ export async function previewGraphMerge(
         head: target.head,
         directory,
         source: delta.head,
+        refUpdateStarted: false,
       });
     }
     entry.graphMerge = { operationId, revision: state.revision, state: 'preparing', steps };
@@ -457,6 +460,8 @@ export async function publishGraphMerge(
         }
         await checkPreparedCheckout(context, step, checked, false);
       }
+      step.refUpdateStarted = true;
+      await context.save();
       await git.checked(
         ['update-ref', '-m', `DualMind integration ${operationId}`, ref, result, step.head],
         target.directory,
@@ -476,15 +481,19 @@ export async function publishGraphMerge(
   return inspectGraph(context);
 }
 
+async function hasExtraFiles(git: GitProcess, directory: string) {
+  let found = false;
+  await git.checkedRecords(['ls-files', '--others', '-z'], directory, () => {
+    found = true;
+  });
+  return found;
+}
+
 async function releasePreview(context: GraphArtifactContext, step: GraphMerge['steps'][number]) {
   const { git, record } = context;
   await previewIdentity(context, step);
-  let extraFiles = false;
-  await git.checkedRecords(['ls-files', '--others', '-z'], step.directory, () => {
-    extraFiles = true;
-  });
   if (
-    !extraFiles &&
+    !(await hasExtraFiles(git, step.directory)) &&
     (await gitHead(git, step.directory)) === step.result &&
     !(await git.hasChanges(step.directory))
   ) {
@@ -523,21 +532,67 @@ async function checkPreparedCheckout(
 
 export async function abortGraphMerge(context: GraphArtifactContext, operationId: string) {
   const preview = context.entry.graphMerge;
-  if (
-    !preview ||
-    preview.operationId !== operationId ||
-    !['preparing', 'conflicted', 'previewed', 'aborted'].includes(preview.state)
-  ) {
+  if (!preview || preview.operationId !== operationId || preview.state === 'integrated') {
     throw new OperationError('artifactBusy');
   }
-  for (const step of preview.steps) {
-    if (await optionalStat(step.directory)) {
-      await previewIdentity(context, step);
-      await context.git.checkedLong(
-        ['worktree', 'remove', '--force', '--', step.directory],
-        objectDirectory(context.record, step.path),
-      );
+  if (preview.state === 'aborted') {
+    return inspectGraph(context);
+  }
+  if (preview.state === 'publishing') {
+    for (const step of preview.steps) {
+      if (step.head === step.result) {
+        continue;
+      }
+      const repo = context.record.graph!.repositories.find((item) => item.path === step.path)!;
+      const directory = await targetDirectory(context, repo);
+      const ref = await gitRef(context.git, directory, validateBranch(step.branch));
+      if (
+        step.published ||
+        ref === step.result ||
+        (step.refUpdateStarted !== false && ref !== step.head)
+      ) {
+        throw new OperationError('artifactBusy');
+      }
+      if (step.checkoutUpdated) {
+        const checked = (await registeredWorktrees(context.git, directory)).find(
+          (item) => item.branch === step.branch,
+        );
+        if (
+          !checked ||
+          ref !== step.head ||
+          (await context.git.checked(['write-tree'], checked.directory)).trim() !==
+            (await gitRef(context.git, checked.directory, `${step.head}^{tree}`)) ||
+          (await context.git.hasChanges(checked.directory))
+        ) {
+          throw new OperationError('artifactBusy');
+        }
+      }
     }
+  }
+  for (const step of preview.steps) {
+    if (!(await optionalStat(step.directory))) {
+      continue;
+    }
+    await previewIdentity(context, step);
+    step.directoryRetained = await hasExtraFiles(context.git, step.directory);
+    if (step.directoryRetained) {
+      continue;
+    }
+    const merging = await gitRef(context.git, step.directory, 'MERGE_HEAD');
+    if (merging === step.source) {
+      await context.git.checked(['merge', '--abort'], step.directory);
+    }
+    if (
+      (await context.git.hasChanges(step.directory)) ||
+      (await hasExtraFiles(context.git, step.directory))
+    ) {
+      step.directoryRetained = true;
+      continue;
+    }
+    await context.git.checkedLong(
+      ['worktree', 'remove', '--', step.directory],
+      objectDirectory(context.record, step.path),
+    );
   }
   preview.state = 'aborted';
   await context.save();

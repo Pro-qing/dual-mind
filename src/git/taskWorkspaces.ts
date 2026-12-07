@@ -69,6 +69,7 @@ type RepositoryPaths = Pick<TaskGitWorkspace, 'repository' | 'commonDir'>;
 type TaskSource = RepositoryPaths & { storage: string };
 export interface TaskReader {
   commandDirectory(relativePath: string): Promise<string>;
+  commandContext?(relativePath: string): Promise<{ directory: string; before: string }>;
   listFiles(): Promise<string[]>;
   filePage?(offset: number, limit: number): Promise<{ files: string[]; total: number }>;
   readFile(relativePath: string): Promise<string>;
@@ -114,6 +115,13 @@ async function exists(file: string): Promise<boolean> {
     }
     throw error;
   }
+}
+async function canonicalStorage(directory: string): Promise<string> {
+  const existing = await optionalStat(directory);
+  if (existing) {
+    return realpath(directory);
+  }
+  return path.join(await canonicalStorage(path.dirname(directory)), path.basename(directory));
 }
 async function ensureDirectory(directory: string): Promise<void> {
   let current = path.parse(directory).root;
@@ -267,7 +275,10 @@ export class TaskWorkspaces {
         (await this.git.checked(['rev-parse', '--git-common-dir'], repository, signal)).trim(),
       ),
     );
-    const resolvedStorage = path.resolve(storage);
+    if ((await optionalStat(path.resolve(storage)))?.isSymbolicLink()) {
+      fail('invalidPath', 'Task storage root is a symbolic link.');
+    }
+    const resolvedStorage = await canonicalStorage(path.resolve(storage));
     if (within(repository, resolvedStorage)) {
       fail('workspaceUnsupported', 'Task storage must be outside the source repository.');
     }
@@ -515,6 +526,14 @@ export class TaskWorkspaces {
     ) {
       fail('workspaceConflict', 'Enter a valid new Git branch name.');
     }
+    const conflict = (await this.occupiedBranches(source, signal)).find((branch) =>
+      refsOverlap(branch, name),
+    );
+    if (conflict) {
+      fail('workspaceConflict', `Branch ${name} conflicts with ${conflict}.`);
+    }
+  }
+  private async occupiedBranches(source: RepositoryPaths, signal?: AbortSignal) {
     const branches = (
       await this.git.checked(
         ['for-each-ref', '--format=%(refname:strip=2)', 'refs/heads/'],
@@ -531,12 +550,7 @@ export class TaskWorkspaces {
         sameLocalPath(entry.commonDir, source.commonDir),
     );
     const reserved = await reservedBranches(this.claimsDirectory(), source.commonDir);
-    const conflict = [...branches, ...registered.map((entry) => entry.branch), ...reserved].find(
-      (branch) => refsOverlap(branch, name),
-    );
-    if (conflict) {
-      fail('workspaceConflict', `Branch ${name} conflicts with ${conflict}.`);
-    }
+    return [...branches, ...registered.map((entry) => entry.branch), ...reserved];
   }
   async binding(
     taskId: string,
@@ -631,6 +645,21 @@ export class TaskWorkspaces {
         'workspaceChanged',
         `Interrupted preparation no longer matches ${previous.branch} at ${previous.directory}.`,
       );
+    }
+    if (
+      previous?.phase === 'preparing' &&
+      !previous.graph &&
+      previous.sourceBranch !== previous.branch &&
+      current === previous.branch
+    ) {
+      if (await this.git.hasChanges(repository, signal)) {
+        fail('dirtyRepository', 'Interrupted branch preparation requires a clean checkout.');
+      }
+      await this.verify(previous, signal);
+      await lease?.extend(checkoutResources(previous));
+      previous.phase = 'ready';
+      await this.save(previous, signal);
+      return this.executionBinding(previous, signal);
     }
     const record: TaskGitWorkspace = {
       taskId,
@@ -886,24 +915,17 @@ export class TaskWorkspaces {
           if (customName !== undefined) {
             await this.assertBranchAvailable(source, customName, signal);
           }
+          const occupied =
+            customName === undefined ? await this.occupiedBranches(source, signal) : [];
           for (const suffixLength of customName === undefined ? branchSuffixLengths : []) {
             const candidate = taskBranchName(taskId, slug, suffixLength);
-            await this.git.checked(
-              ['check-ref-format', '--branch', candidate],
-              source.repository,
-              signal,
-            );
-            const existing = await this.git.run(
-              ['show-ref', '--verify', '--quiet', `refs/heads/${candidate}`],
-              source.repository,
-              signal,
-            );
-            if (existing.code === 1) {
+            const conflict = occupied.find((name) => refsOverlap(candidate, name));
+            if (!conflict) {
               selectedBranch = { branch: candidate, suffixLength };
               break;
             }
-            if (existing.code !== 0) {
-              fail('gitFailed', 'Cannot determine task branch availability.');
+            if (candidate.startsWith(`${conflict}/`)) {
+              fail('workspaceConflict', `Branch ${candidate} conflicts with ${conflict}.`);
             }
           }
           if (!selectedBranch && customName === undefined) {
@@ -1149,39 +1171,46 @@ export class TaskWorkspaces {
       }
       return target;
     };
+    const commandDirectory = async (relative: string) => {
+      if (
+        !relative ||
+        relative.includes('\0') ||
+        relative.includes('\\') ||
+        path.isAbsolute(relative) ||
+        path.win32.isAbsolute(relative)
+      ) {
+        throw new OperationError('commandDirectoryInvalid');
+      }
+      const parts = relative === '.' ? [] : relative.split('/');
+      if (
+        parts.some(
+          (part) => !part || part === '.' || part === '..' || part.toLowerCase() === '.git',
+        )
+      ) {
+        throw new OperationError('commandDirectoryInvalid');
+      }
+      const owner = startingDirectory(relative === '.' ? '' : relative);
+      let directory = owner.base;
+      for (const part of owner.relative ? owner.relative.split('/') : []) {
+        directory = path.join(directory, part);
+        const stat = await lstat(directory).catch(() => undefined);
+        if (!stat?.isDirectory() || stat.isSymbolicLink()) {
+          throw new OperationError('commandDirectoryInvalid');
+        }
+        await assertOwnedChild(directory);
+      }
+      return directory;
+    };
     const reader: TaskReader = {
-      commandDirectory: async (relative: string) => {
+      commandDirectory: async (relative) => {
         await guard();
-        if (
-          !relative ||
-          relative.includes('\0') ||
-          relative.includes('\\') ||
-          path.isAbsolute(relative) ||
-          path.win32.isAbsolute(relative)
-        ) {
-          throw new OperationError('commandDirectoryInvalid');
-        }
-        const parts = relative === '.' ? [] : relative.split('/');
-        if (
-          parts.some(
-            (part) => !part || part === '.' || part === '..' || part.toLowerCase() === '.git',
-          )
-        ) {
-          throw new OperationError('commandDirectoryInvalid');
-        }
-        const owner = startingDirectory(relative === '.' ? '' : relative);
-        let directory = owner.base;
-        for (const part of owner.relative ? owner.relative.split('/') : []) {
-          directory = path.join(directory, part);
-          const stat = await lstat(directory).catch(() => undefined);
-          if (!stat?.isDirectory() || stat.isSymbolicLink()) {
-            throw new OperationError('commandDirectoryInvalid');
-          }
-          await assertOwnedChild(directory);
-        }
-        return directory;
+        return commandDirectory(relative);
       },
-
+      commandContext: async (relative) => {
+        await guard();
+        const before = await graphRevision(this.git, record, signal);
+        return { before, directory: await commandDirectory(relative) };
+      },
       fingerprint: async () => {
         await guard();
         return graphRevision(this.git, record, signal);

@@ -94,28 +94,6 @@ export function TaskForm({
     setSaving(true);
     setSaveError(undefined);
     try {
-      if (derived) {
-        const result = await execute(
-          derived.kind === 'restore'
-            ? {
-                kind: 'git.restore',
-                snapshotId: derived.snapshotId!,
-                operationId: operationId.current,
-                input,
-              }
-            : {
-                kind: 'task.followup',
-                taskId: derived.taskId!,
-                operationId: operationId.current,
-                input,
-              },
-        );
-        if (!result.createdTaskId) {
-          throw new OperationError('notFound');
-        }
-        onSaved(result.createdTaskId);
-        return;
-      }
       let value = input;
       if (managed && commitBase && !strategyLocked) {
         const baseCommit = (await execute({ kind: 'git.base.resolve', hash: commitHash.trim() }))
@@ -124,6 +102,28 @@ export function TaskForm({
           throw new OperationError('invalidMessage');
         }
         value = { ...input, git: { mode: 'managed', branchName: managed.branchName, baseCommit } };
+      }
+      if (derived) {
+        const result = await execute(
+          derived.kind === 'restore'
+            ? {
+                kind: 'git.restore',
+                snapshotId: derived.snapshotId!,
+                operationId: operationId.current,
+                input: value,
+              }
+            : {
+                kind: 'task.followup',
+                taskId: derived.taskId!,
+                operationId: operationId.current,
+                input: value,
+              },
+        );
+        if (!result.createdTaskId) {
+          throw new OperationError('notFound');
+        }
+        onSaved(result.createdTaskId);
+        return;
       }
       const next = await run({ kind: 'task.save', id: task?.id, input: value });
       const id = next.savedTaskId || task?.id || next.selectedTaskId;
@@ -134,7 +134,15 @@ export function TaskForm({
     } catch (error) {
       setSaveError(toAppError(error));
       if (derived) {
-        setUncertain(true);
+        setUncertain(
+          [
+            'operationTimeout',
+            'workbenchClosed',
+            'artifactRestorePartial',
+            'artifactStorage',
+          ].includes(toAppError(error).code) ||
+            Boolean(snapshot.tasks.find((item) => item.id === operationId.current)),
+        );
       }
     } finally {
       setSaving(false);
@@ -244,15 +252,15 @@ export function TaskForm({
                       : mode === 'branch'
                         ? { mode, branch: '' }
                         : { mode };
-                  if (!managed) {
+                  if (mode !== 'managed' && mode !== 'custom') {
                     setCommitBase(false);
                   }
                   setInput({ ...input, git });
                 }}
               >
                 <option value="managed">{tr('gitManaged')}</option>
-                <option value="current">{tr('gitCurrent')}</option>
-                <option value="branch">{tr('gitBranch')}</option>
+                {!derived && <option value="current">{tr('gitCurrent')}</option>}
+                {!derived && <option value="branch">{tr('gitBranch')}</option>}
                 {!derived && <option value="custom">{tr('gitCustom')}</option>}
               </select>
             </label>

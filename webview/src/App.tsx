@@ -109,7 +109,11 @@ export function App({
     async (action: ExecutionAction) => {
       const origin = routeRef.current;
       const editor = action.kind.startsWith('editor.');
-      if (!editor) {
+      const local =
+        editor ||
+        ['conversation', 'evidence', 'task.followup', 'git.restore'].includes(action.kind) ||
+        action.kind.startsWith('git.');
+      if (!local) {
         setExecutionError(undefined);
       }
       const request = action.kind === 'history' ? ++historyRequest.current : 0;
@@ -137,7 +141,7 @@ export function App({
         return result;
       } catch (error) {
         if (
-          !editor &&
+          !local &&
           origin === routeRef.current &&
           (!request || request === historyRequest.current)
         ) {
@@ -210,6 +214,9 @@ export function App({
   const [notice, setNotice] = useState<{ key: MessageKey; error: boolean } | null>(null);
   const [languageTarget, setLanguageTarget] = useState<LanguageSetting | null>(null);
   const guard = useRef<LanguageGuard | null>(null);
+  const registerLanguageGuard = useCallback((value: LanguageGuard | null) => {
+    guard.current = value;
+  }, []);
   const pending = pendingCount > 0;
   const tr = (key: MessageKey) => t(snapshot.locale, key);
   useEffect(() => {
@@ -284,9 +291,7 @@ export function App({
         pending,
         ...modelQueries,
         run,
-        registerLanguageGuard: (value) => {
-          guard.current = value;
-        },
+        registerLanguageGuard,
       }}
     >
       <div className={`dm-app sidebar-workbench${settingsView ? ' settings-view' : ''}`}>

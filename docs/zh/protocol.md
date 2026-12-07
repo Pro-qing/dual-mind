@@ -6,7 +6,7 @@
 
 **当前功能：**[工作树、上下文摘要与成果收尾](./task-lifecycle.md)及[工具错误处理](./tool-errors.md)的宿主与前端自 0.0.6 起提供。[场景 30–34](./task-lifecycle-proposal.md)与[场景 35–37](./tool-errors-proposal.md)保留原审核和实现记录。
 
-**当前源码版本 0.2.0 · 2026-12-03 在本地准备。** [版本说明](./release-notes-0.2.0.md)
+**当前源码版本 0.2.1 · 2026-12-07 在本地准备。** [版本说明](./release-notes-0.2.1.md)
 
 ## 页面状态与错误兼容
 
@@ -103,7 +103,7 @@ Webview 本地导航为 `{view: "home"}`、`{view: "task", taskId}` 或 `{view: 
 
 `execution.request` 将请求 ID 与配置保存、开始／重新执行、暂停／继续／停止、暂停时反馈、历史分页、差异预览或打开任务目录操作关联。`execution.result` 返回执行快照及可选历史页，或经过过滤的错误。`execution.update` 批量推送摘要和公开事件；事件关联任务 ID、执行 ID、序号，以及适用时的角色／请求 ID。界面去重事件，任务聊天贯穿多次执行，原始历史接口继续按执行读取。模型请求和命令运行不占用设置存储队列。
 
-`dualMind.execution.v1` 保存工作区命令预设和执行摘要。每次执行的 JSONL 历史保存在工作区扩展存储中，位于任务文件之外，每页最多 80 条事件。API 密钥和私有推理内容不写入日志。连接接受可选 `provider: openaiCompatible | commandCode` 与 `protocol: chatCompletions | responses | anthropic`；旧记录不迁移，缺省解释为 OpenAI 兼容 Chat Completions。请求保留网关前缀，不自动切换 Provider 或协议。Anthropic 使用 Messages 流式接口和原生工具调用／结果块；Command Code 使用兼容 API，查询模型时要求协议能力元数据，不按模型名称猜测兼容性。
+宿主将命令预设保存到 `dualMind.execution.config`，并在工作区扩展存储中按运行原子替换 `run-summaries/<runId>.json`。首次使用时会从 `dualMind.execution.v1` 导入已有运行摘要并读取原命令预设。每次运行的事件写入 `runs/<runId>.jsonl`，每页最多 80 条。删除任务会清理对应的运行元数据、历史和对话日志，已保存的 Git 成果仍可恢复。API 密钥和私有推理内容不写入日志。连接接受可选 `provider: openaiCompatible | commandCode` 与 `protocol: chatCompletions | responses | anthropic`；旧记录不迁移，缺省解释为 OpenAI 兼容 Chat Completions。请求保留网关前缀，不自动切换 Provider 或协议。Anthropic 使用 Messages 流式接口和原生工具调用／结果块；Command Code 使用兼容 API，查询模型时要求协议能力元数据，不按模型名称猜测兼容性。
 
 状态包括 preparing、planning、worker、checking、reviewer、answering、pausing、paused、stopping，以及终态 answered／stopped／completed／roundLimit／failed／interrupted。answered 仅表示答疑完成，不是验收通过。暂停仍占用工作区名额；停止须在取消请求和命令结束后确认。宿主重载将未完成执行标记中断，手动重新执行创建新执行 ID，不重放旧调用。宿主拒绝编辑活动任务及修改关联连接的地址／协议／密钥。删除活动任务先停止执行，再移除可见执行历史，保留 Git 成果。
 

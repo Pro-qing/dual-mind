@@ -1,3 +1,4 @@
+import { useRevisionLoad } from './useRevisionLoad';
 import { RequestGroups } from './RequestGroups';
 import { mergeRequests, recordRole, turnKey } from './requestGrouping';
 import type { RequestSummary } from '../../src/shared/execution';
@@ -129,8 +130,21 @@ export function TaskChat({
     .filter((r) => r.taskId === task.id)
     .map((r) => `${r.id}:${r.sequence}:${r.status}`)
     .join(',')}`;
-  const latestRevision = useRef(revision);
-  latestRevision.current = revision;
+  const [pageLoading, setPageLoading] = useState(false);
+  const pageLock = useRef(false);
+  const [chatReadError, setChatReadError] = useState<AppError>();
+  const [evidenceReadError, setEvidenceReadError] = useState<AppError>();
+  const scrollTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(
+    () => () => {
+      if (scrollTimer.current !== undefined) {
+        clearTimeout(scrollTimer.current);
+        updateView({ evidenceTop: Math.round(evidenceTop.current) });
+        scrollTimer.current = undefined;
+      }
+    },
+    [updateView],
+  );
   useEffect(() => {
     const resize = () => setNarrow(window.innerWidth < 1100);
     window.addEventListener('resize', resize);
@@ -180,48 +194,28 @@ export function TaskChat({
     onExpanded: (value: boolean) => changeMessage(id, 'expandedMessages', value),
     onMinimized: (value: boolean) => changeMessage(id, 'minimizedMessages', value),
   });
-  useEffect(() => {
-    if (preview || !visible) {
-      return;
-    }
-    let cancelled = false,
-      busy = false,
-      seen = '';
-    const timer = setInterval(() => {
-      if (busy || seen === latestRevision.current) {
+  useRevisionLoad(!preview && visible && task.id, revision, async (active) => {
+    try {
+      const result = await execute({ kind: 'conversation', taskId: task.id, includeProcess: true });
+      if (!active() || !result.conversation) {
         return;
       }
-      seen = latestRevision.current;
-      busy = true;
-      void execute({ kind: 'conversation', taskId: task.id, includeProcess: true })
-        .then((result) => {
-          if (cancelled || !result.conversation) {
-            return;
-          }
-          rememberAnchor();
-          setMessages((current) =>
-            mergeMessages(current, result.conversation!.messages, result.conversation!.requests),
-          );
-          setRequests((current) => mergeRequests(current, result.conversation!.requests));
-          if (!historyInitialized.current) {
-            setBefore(result.conversation.before);
-            historyInitialized.current = true;
-          }
-        })
-        .catch((e) => {
-          if (!cancelled) {
-            setError(toAppError(e));
-          }
-        })
-        .finally(() => {
-          busy = false;
-        });
-    }, 100);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [execute, task.id, preview, visible]);
+      const page = result.conversation;
+      rememberAnchor();
+      setMessages((current) => mergeMessages(current, page.messages, page.requests));
+      setRequests((current) => mergeRequests(current, page.requests));
+      if (!historyInitialized.current) {
+        setBefore(page.before);
+        historyInitialized.current = true;
+      }
+      setChatReadError(undefined);
+    } catch (error) {
+      if (active()) {
+        setChatReadError(toAppError(error));
+      }
+      throw error;
+    }
+  });
   const contentVersion = messages
     .map((m) => `${m.id}:${m.sequence}:${m.text.length}:${m.status ?? ''}`)
     .join('|');
@@ -277,6 +271,8 @@ export function TaskChat({
     for (const [element, top] of recordScroll.current) {
       if (element.isConnected) {
         element.scrollTop = top;
+      } else {
+        recordScroll.current.delete(element);
       }
     }
   }, [panelOpen, narrow, view.minimizedEvidence, events.length]);
@@ -307,14 +303,15 @@ export function TaskChat({
     }
   };
   const loadEvidence = useCallback(
-    async (older?: string) => {
-      const request = ++evidenceGeneration.current;
+    async (active: () => boolean, older?: string) => {
+      const request = evidenceGeneration.current;
+      const valid = () => active() && request === evidenceGeneration.current;
       try {
-        const global = await execute({ kind: 'evidence', taskId: task.id });
-        if (request !== evidenceGeneration.current) {
+        const global = older ? undefined : await execute({ kind: 'evidence', taskId: task.id });
+        if (!valid()) {
           return;
         }
-        if (global.evidence) {
+        if (global?.evidence) {
           setEvidenceRequests((current) => mergeRequests(current, global.evidence!.requests));
           const summary = global.evidence.summary ?? {
             records: global.evidence.events.length,
@@ -331,16 +328,22 @@ export function TaskChat({
           }
         }
         if (!panelOpenRef.current && !older) {
+          setEvidenceReadError(undefined);
           return;
         }
         const result =
           scope.runId || older
             ? await execute({ kind: 'evidence', taskId: task.id, ...scope, before: older })
             : global;
-        if (request !== evidenceGeneration.current || !result.evidence) {
+        if (!valid() || !result?.evidence) {
           return;
         }
-        setEvidenceRequests((current) => mergeRequests(current, result.evidence!.requests));
+        const page = result.evidence;
+        setEvidenceRequests((current) =>
+          older
+            ? mergeRequests(page.requests ?? [], current)
+            : mergeRequests(current, page.requests),
+        );
         setEvents((current) => {
           const merged = new Map(
             (older
@@ -352,7 +355,12 @@ export function TaskChat({
                 )
             ).map((e) => [eventId(e), e]),
           );
-          result.evidence!.events.forEach((e) => merged.set(eventId(e), e));
+          for (const event of page.events) {
+            const id = eventId(event);
+            if (!older || !merged.has(id)) {
+              merged.set(id, event);
+            }
+          }
           return [...merged.values()].sort(
             (a, b) => a.time.localeCompare(b.time) || a.sequence - b.sequence,
           );
@@ -361,30 +369,36 @@ export function TaskChat({
           setEvidenceBefore(result.evidence.before);
           evidenceInitialized.current = true;
         }
+        setEvidenceReadError(undefined);
       } catch (e) {
-        setError(toAppError(e));
+        if (valid()) {
+          setEvidenceReadError(toAppError(e));
+        }
+        throw e;
       }
     },
     [execute, task.id, scope, updateView],
   );
-  useEffect(() => {
-    if (preview || !visible) {
+  useRevisionLoad(
+    !preview && visible && JSON.stringify([task.id, panelOpen, scope]),
+    revision,
+    loadEvidence,
+  );
+  const olderEvidence = async () => {
+    if (pageLock.current || !evidenceBefore) {
       return;
     }
-    let seen = '',
-      busy = false;
-    const timer = setInterval(() => {
-      if (busy || seen === latestRevision.current) {
-        return;
-      }
-      seen = latestRevision.current;
-      busy = true;
-      void loadEvidence().finally(() => {
-        busy = false;
-      });
-    }, 120);
-    return () => clearInterval(timer);
-  }, [panelOpen, preview, loadEvidence, visible]);
+    pageLock.current = true;
+    setPageLoading(true);
+    try {
+      await loadEvidence(() => true, evidenceBefore);
+    } catch {
+      /* loadEvidence displays the scoped error. */
+    } finally {
+      pageLock.current = false;
+      setPageLoading(false);
+    }
+  };
   useEffect(() => {
     if (locate && panelOpen && events.length) {
       const target = [...events]
@@ -430,6 +444,9 @@ export function TaskChat({
     const target = panel.current!;
     target.querySelector<HTMLButtonElement>('button')?.focus();
     const key = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || document.querySelector('.modal-backdrop [aria-modal="true"]')) {
+        return;
+      }
       if (event.key === 'Escape') {
         event.preventDefault();
         setPanelMode('closed');
@@ -571,6 +588,7 @@ export function TaskChat({
             : undefined;
     return `${role}${kind ? ` · ${kind}` : ''}${version ? ` · v${version}` : ''}`;
   };
+  const notice = error ?? chatReadError ?? evidenceReadError;
   const newRecords = Math.max(0, totals.records - (view.seenRecords ?? 0));
   const badges = (
     <>
@@ -830,7 +848,7 @@ export function TaskChat({
                 )}
               </div>
             )}
-            {error && <ErrorNotice error={error} locale={snapshot.locale} />}
+            {notice && <ErrorNotice error={notice} locale={snapshot.locale} />}
             <label htmlFor="task-chat-input">{tr('chatInput')}</label>
             <textarea
               id="task-chat-input"
@@ -946,7 +964,11 @@ export function TaskChat({
           onScroll={() => {
             if (panelOpen && evidenceList.current) {
               evidenceTop.current = evidenceList.current.scrollTop;
-              updateView({ evidenceTop: Math.round(evidenceTop.current) });
+              clearTimeout(scrollTimer.current);
+              scrollTimer.current = setTimeout(() => {
+                scrollTimer.current = undefined;
+                updateView({ evidenceTop: Math.round(evidenceTop.current) });
+              }, 350);
             }
           }}
           onScrollCapture={(event) => {
@@ -960,7 +982,9 @@ export function TaskChat({
           }}
         >
           {evidenceBefore && (
-            <button onClick={() => void loadEvidence(evidenceBefore)}>{tr('olderHistory')}</button>
+            <button disabled={pageLoading} onClick={() => void olderEvidence()}>
+              {tr('olderHistory')}
+            </button>
           )}
           {!events.length && <p className="hint">{tr('chatNoEvidence')}</p>}
           <RequestGroups

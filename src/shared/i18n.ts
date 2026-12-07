@@ -136,6 +136,10 @@ const messages = {
   artifactPublishedRepository: ['Updated', '已更新'],
   artifactPendingRepository: ['Pending', '待更新'],
   artifactNoLocalTarget: ['No local target branches available', '没有可用的本地目标分支'],
+  artifactPreviewRetained: [
+    'Kept merge preview with local files',
+    '已保留含本地文件的合入预览目录',
+  ],
   artifactMergeAbort: ['Abort this merge', '中止本次合并'],
   artifactAbortHint: [
     'Abort only this recorded merge. Git will discard conflict-resolution edits for this merge; task commits remain.',

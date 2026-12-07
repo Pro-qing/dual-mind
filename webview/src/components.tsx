@@ -85,22 +85,28 @@ export function Dialog({
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     const target = ref.current;
-    target
-      ?.querySelector<HTMLElement>(
-        'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled])',
-      )
-      ?.focus();
+    const controls =
+      'button:enabled, input:enabled:not([type="hidden"]), textarea:enabled, select:enabled, [tabindex="0"]:not(:disabled)';
+    const first =
+      target?.querySelector<HTMLElement>(
+        '.dialog-content input:enabled:not([type="hidden"]), .dialog-content select:enabled, .dialog-content textarea:enabled',
+      ) ??
+      target?.querySelector<HTMLElement>('footer button:enabled') ??
+      target?.querySelector<HTMLElement>(controls);
+    first?.focus();
     const handleKey = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        [...document.querySelectorAll('.modal-backdrop [role="dialog"]')].at(-1) !== target
+      ) {
+        return;
+      }
       if (event.key === 'Escape' && !event.defaultPrevented && !pendingRef.current) {
         event.preventDefault();
         closeRef.current();
       }
       if (event.key === 'Tab' && target) {
-        const focusable = [
-          ...target.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex="0"]',
-          ),
-        ];
+        const focusable = [...target.querySelectorAll<HTMLElement>(controls)];
         const first = focusable[0],
           last = focusable.at(-1);
         if (

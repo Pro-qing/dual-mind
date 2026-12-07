@@ -243,6 +243,7 @@ export async function agent(
   }
   let workerFeedback = '';
   while (true) {
+    await this.boundary(a, phase);
     if (agent === 'worker' && a.feedback.length && workerFeedback !== JSON.stringify(a.feedback)) {
       workerFeedback = JSON.stringify(a.feedback);
       history.push({
@@ -250,7 +251,6 @@ export async function agent(
         content: `Human feedback; do not bypass acceptance:\n${a.feedback.join('\n')}`,
       });
     }
-    await this.boundary(a, phase);
     if (agent === 'reviewer' && a.feedback.length) {
       a.reviewFeedback = phase !== 'planning';
       history.push({

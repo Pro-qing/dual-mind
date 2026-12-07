@@ -114,6 +114,10 @@ for (const protocol of ['chatCompletions', 'responses'] as const) {
     const restored = new RoleContext('worker', 'run-id', endpoint);
     restored.restore(saved!.checkpoint, saved!.value);
     assert.ok(restored.restoredMessage());
+    const changed = new RoleContext('worker', 'run-id', { ...endpoint, model: 'new-model' });
+    const fresh = changed.usage(messages, tools);
+    changed.restore({ ...saved!.checkpoint, tokenRatio: 8 }, saved!.value);
+    assert.equal(changed.usage(messages, tools).estimatedInputTokens, fresh.estimatedInputTokens);
     const otherRole = new RoleContext('reviewer', 'run-id', endpoint);
     assert.throws(() => otherRole.restore(saved!.checkpoint, saved!.value), {
       code: 'contextSnapshot',

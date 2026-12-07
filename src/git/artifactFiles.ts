@@ -246,10 +246,24 @@ export async function treeFiles(
   });
   return tree;
 }
-export function sameFiles(left: ArtifactFile[], right: ArtifactFile[]) {
-  const normalized = (files: ArtifactFile[]) =>
-    files.filter((f) => f.kind !== 'missing').sort((a, b) => a.path.localeCompare(b.path));
-  return contentHash(normalized(left)) === contentHash(normalized(right));
+/** Old full-tree manifests describe present files. Delta manifests also describe deletions. */
+export function sameFiles(
+  left: ArtifactFile[],
+  right: ArtifactFile[],
+  delta: boolean,
+  permissions = true,
+) {
+  const manifest = (files: ArtifactFile[]) =>
+    [...files]
+      .filter((file) => delta || file.kind !== 'missing')
+      .sort((a, b) => a.path.localeCompare(b.path))
+      .map(({ path, kind, hash, mode }) => [
+        path,
+        kind,
+        hash,
+        delta && permissions ? mode : Boolean(mode & 0o111),
+      ]);
+  return artifactHash(manifest(left)) === artifactHash(manifest(right));
 }
 /** Used only for a previously registered removal that Git has already partly completed. */
 export async function verifyResidual(

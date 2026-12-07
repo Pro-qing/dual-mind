@@ -73,7 +73,7 @@ function ConnectionEditor({
   onSaved(id: string): void;
   onDeleted(): void;
 }) {
-  const { snapshot, tr, run, pending } = useUI();
+  const { tr, run, pending } = useUI();
   const [input, setInput] = useState<Omit<ConnectionRecord, 'id'>>(() => ({
     name: record?.name || '',
     baseUrl: record?.baseUrl || 'https://api.openai.com/v1',
@@ -84,11 +84,8 @@ function ConnectionEditor({
   const [deleting, setDeleting] = useState(false);
   const save = async () => {
     const next = await run({ kind: 'connection.save', id: record?.id, input });
-    const saved = next.connections.find((c) =>
-      record ? c.id === record.id : !snapshot.connections.some((old) => old.id === c.id),
-    );
-    if (saved) {
-      onSaved(saved.id);
+    if (next.savedEntityId) {
+      onSaved(next.savedEntityId);
     }
   };
   return (
@@ -249,7 +246,8 @@ function ConnectionEditor({
 }
 export function Connections() {
   const { snapshot, tr, pending, models } = useUI();
-  const [selected, setSelected] = useState(snapshot.connections[0]?.id || 'new');
+  const [selection, setSelected] = useState(snapshot.connections[0]?.id || 'new');
+  const selected = snapshot.connections.some((item) => item.id === selection) ? selection : 'new';
   return (
     <div className="settings-layout">
       <aside className="settings-sidebar">
@@ -321,19 +319,23 @@ function RoleEditor({
   const dirty = JSON.stringify(input) !== JSON.stringify(original);
   const save = async () => {
     const next = await run({ kind: 'role.save', id: role?.id, locale: snapshot.locale, input });
-    const saved = next.roles.find((r) =>
-      role ? r.id === role.id : !snapshot.roles.some((old) => old.id === r.id),
-    );
+    const saved = next.roles.find((r) => r.id === next.savedEntityId);
     if (saved) {
       setInput({ name: saved.name, purpose: saved.purpose, instructions: saved.instructions });
       onSaved(saved.id);
     }
   };
   // The guard owns the current editor buffer; it never translates or discards it implicitly.
+  const buffer = useRef({ save, original });
+  buffer.current = { save, original };
   useEffect(() => {
-    registerLanguageGuard(dirty ? { save, discard: () => setInput(original) } : null);
+    registerLanguageGuard(
+      dirty
+        ? { save: () => buffer.current.save(), discard: () => setInput(buffer.current.original) }
+        : null,
+    );
     return () => registerLanguageGuard(null);
-  });
+  }, [dirty, registerLanguageGuard]);
   return (
     <div className="settings-main">
       <header className="section-heading">
@@ -451,7 +453,9 @@ function RoleEditor({
 }
 export function Roles() {
   const { snapshot, tr, pending } = useUI();
-  const [selected, setSelected] = useState('bug');
+  const [selection, setSelected] = useState('bug');
+  const selected =
+    selection === 'new' || snapshot.roles.some((item) => item.id === selection) ? selection : 'bug';
   return (
     <div className="settings-layout">
       <aside className="settings-sidebar">

@@ -497,6 +497,13 @@ export function ArtifactPanel({ task, expanded }: { task: TaskDraft; expanded: b
               onOperation={setOperation}
             />
           )}
+          {value.repositoryMerge?.steps
+            .filter((step) => step.directoryRetained)
+            .map((step) => (
+              <p className="notice warning" key={step.path}>
+                {tr('artifactPreviewRetained')} <code>{step.directory}</code>
+              </p>
+            ))}
           {value.state === 'cleaned' && <p className="hint">{tr('artifactCleaned')}</p>}
           <div className="button-row">
             <button
@@ -511,7 +518,8 @@ export function ArtifactPanel({ task, expanded }: { task: TaskDraft; expanded: b
                       ? value.repositoryMerge.steps.find((step) => !step.path)?.branch
                       : value.merge?.state === 'integrated'
                         ? value.merge.targetBranch
-                        : value.sourceBranch === '(detached HEAD)'
+                        : (task.git?.mode === 'managed' && task.git.baseCommit) ||
+                            ['HEAD', '(detached HEAD)'].includes(value.sourceBranch)
                           ? undefined
                           : value.sourceBranch,
                 })
@@ -648,7 +656,11 @@ function MergeActions({
           {tr('artifactMergeComplete')}
         </button>
         <button
-          disabled={disabled || value.merge?.state !== 'conflicted'}
+          disabled={
+            disabled ||
+            !value.merge ||
+            !['preparing', 'merging', 'conflicted'].includes(value.merge.state)
+          }
           onClick={() => onOperation('abort')}
         >
           {tr('artifactMergeAbort')}
@@ -672,7 +684,7 @@ function RepositoryMergeDialog({
   const [value, setValue] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<AppError>();
-  const repositories = initial.repositories!.filter((repo) => repo.needsMerge);
+  const repositories = (value.repositories ?? []).filter((repo) => repo.needsMerge);
   const defaultBranch = (repo: ArtifactRepository) =>
     repo.sourceBranch && Object.hasOwn(repo.branchHeads, repo.sourceBranch)
       ? repo.sourceBranch
@@ -735,7 +747,7 @@ function RepositoryMergeDialog({
           <button disabled={busy} onClick={onClose}>
             {tr('cancel')}
           </button>
-          {preview && preview.state !== 'publishing' && (
+          {preview && (
             <button
               disabled={busy}
               onClick={() => void run({ kind: 'git.graph.abort', taskId, operationId })}
@@ -894,6 +906,13 @@ function ArtifactDialog({
         setMessage(reply.artifact.pendingCommitMessage);
       }
       setChecked(true);
+      if (
+        !reply.artifact.commitOperationId &&
+        !reply.artifact.cleanupOperationId &&
+        !reply.artifact.merge
+      ) {
+        setSubmitted(false);
+      }
     }
     return reply.artifact;
   };
@@ -910,7 +929,7 @@ function ArtifactDialog({
         await refresh();
         return;
       }
-      if (!checked) {
+      if (!checked || (operation === 'merge' && !heads[target] && !value.merge)) {
         await refresh();
         return;
       }
@@ -954,7 +973,11 @@ function ArtifactDialog({
       }
     } catch (e) {
       if (alive.current) {
-        setError(toAppError(e));
+        const fault = toAppError(e);
+        setError(fault);
+        if (!['operationTimeout', 'workbenchClosed', 'artifactStorage'].includes(fault.code)) {
+          setSubmitted(false);
+        }
         setChecked(false);
       }
     } finally {
@@ -990,7 +1013,10 @@ function ArtifactDialog({
             disabled={
               busy ||
               (operation === 'commit' && !message.trim()) ||
-              (operation === 'merge' && (!target || (!heads[target] && !value.merge)))
+              (operation === 'merge' &&
+                checked &&
+                !error &&
+                (!target || (!heads[target] && !value.merge)))
             }
             onClick={() => void submit()}
           >

@@ -675,7 +675,7 @@ export class LocalStore {
           ) {
             this.ports.onConnectionChanged?.(item.id);
           }
-          break;
+          return item.id;
         }
         case 'connection.delete': {
           findConnection(action.id);
@@ -721,6 +721,7 @@ export class LocalStore {
           await this.ports.global.update(globalStorageKey, global);
           break;
         case 'role.save': {
+          const savedId = action.id || `custom:${randomUUID()}`;
           if (action.id && isBuiltIn(action.id)) {
             global.overrides[action.id] = {
               ...global.overrides[action.id],
@@ -735,7 +736,7 @@ export class LocalStore {
             }
             const item = {
               ...action.input,
-              id: action.id || `custom:${randomUUID()}`,
+              id: savedId,
               builtIn: false,
             };
             global.customRoles = action.id
@@ -743,7 +744,7 @@ export class LocalStore {
               : [...global.customRoles, item];
           }
           await this.ports.global.update(globalStorageKey, global);
-          break;
+          return savedId;
         }
         case 'role.reset':
           if (!isBuiltIn(action.id)) {

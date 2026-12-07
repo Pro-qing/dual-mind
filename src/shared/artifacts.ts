@@ -92,6 +92,7 @@ export interface RepositoryMergeTarget {
 export interface RepositoryMergeStep extends RepositoryMergeTarget {
   result?: string;
   published?: boolean;
+  directoryRetained?: boolean;
   directory: string;
   conflicts?: string[];
 }

@@ -107,6 +107,7 @@ export interface AppSnapshot {
 }
 export interface ActionReply extends AppSnapshot {
   savedTaskId?: string;
+  savedEntityId?: string;
 }
 export type Action =
   | { kind: 'task.save'; id?: string; input: TaskInput }
@@ -207,6 +208,7 @@ export type HostMessage =
       fault?: AppError;
       snapshot?: AppSnapshot;
       savedTaskId?: string;
+      savedEntityId?: string;
     }
   | { type: 'fatal'; error: ErrorCode; fault?: AppError };
 export interface Bridge {

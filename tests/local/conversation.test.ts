@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RunRecords } from '../../src/execution/records';
@@ -474,4 +474,73 @@ test('paged chat and evidence carry original request labels and frozen initial r
       .length,
     2,
   );
+});
+
+test('independent run summaries survive interleaved writers, deletion removes only the task logs, and rejected config stays inactive', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'dualmind-records-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const state = fixture().workspace;
+  const left = new RunRecords(state, () => root),
+    right = new RunRecords(state, () => root);
+  await Promise.all([left.initialize(), right.initialize()]);
+  const summary = () => ({
+    id: randomUUID(),
+    taskId: randomUUID(),
+    status: 'completed' as const,
+    round: 1,
+    maxRounds: 1,
+    createdAt: new Date().toISOString(),
+    updatedAt: '',
+    sequence: 1,
+  });
+  const a = summary(),
+    b = summary();
+  for (const [store, run] of [
+    [left, a],
+    [right, b],
+  ] as const) {
+    store.runs.push(run);
+    await store.metadata(run.id, { taskId: run.taskId });
+    await store.event({
+      runId: run.id,
+      taskId: run.taskId,
+      sequence: 1,
+      time: '',
+      kind: 'text',
+      text: 'history',
+    });
+    await store.putMessage({
+      id: randomUUID(),
+      taskId: run.taskId,
+      time: '',
+      role: 'user',
+      kind: 'message',
+      text: 'private draft',
+    });
+  }
+  await Promise.all([left.save(), right.save()]);
+  const reopened = new RunRecords(state, () => root);
+  await reopened.initialize();
+  assert.deepEqual(new Set(reopened.runs.map((run) => run.id)), new Set([a.id, b.id]));
+  state.fail = true;
+  const initial = reopened.snapshot().config;
+  await assert.rejects(reopened.saveConfig({ ...initial, customCommandsEnabled: true }));
+  assert.deepEqual(reopened.config, initial);
+  state.fail = false;
+  await reopened.removeTask(a.taskId);
+  await reopened.removeTask(a.taskId);
+  for (const file of [
+    `runs/${a.id}.json`,
+    `runs/${a.id}.jsonl`,
+    `conversations/${a.taskId}.jsonl`,
+  ]) {
+    await assert.rejects(readFile(join(root, file)), { code: 'ENOENT' });
+  }
+  const final = new RunRecords(state, () => root);
+  await final.initialize();
+  assert.deepEqual(
+    final.runs.map((run) => run.id),
+    [b.id],
+  );
+  assert.equal((await final.history(b.id))[0].text, 'history');
 });

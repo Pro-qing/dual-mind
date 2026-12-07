@@ -6,7 +6,7 @@
 
 **Current capabilities:** [worktrees, context summaries and artifact operations](./task-lifecycle.md), together with [tool-error handling](./tool-errors.md), were introduced in 0.0.6 with host and frontend support. [Scenes 30–34](./task-lifecycle-proposal.md) and [scenes 35–37](./tool-errors-proposal.md) retain their original approval and implementation records.
 
-**Source version 0.2.0 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.2.0.md)
+**Source version 0.2.1 · Prepared locally on December 7, 2026.** [Version notes](./release-notes-0.2.1.md)
 
 | Version           | Status                                          | Delivered scope                                                                                               |
 | ----------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -24,11 +24,14 @@
 | 0.1.5             | Previous local version                          | Manual commit and merge handoff after acceptance, plus recovery when Worker omits `finish_work`               |
 | 0.1.7             | Previous local version                          | Streaming Git checks for large repositories, cancellable task preparation and Git error diagnostics           |
 | 0.1.8             | Previous local version                          | Linked worktrees, recursive submodules, per-repository integration and incremental snapshots                  |
-| 0.2.0             | Current local version                           | Branch and commit selection, parallel tasks and conversation turns                                            |
+| 0.2.0             | Previous local version                          | Branch and commit selection, parallel tasks and conversation turns                                            |
+| 0.2.1             | Current local version                           | Snapshot recovery, recursive integration recovery, editor diff consistency and execution reliability          |
 
 0.0.6 includes Reviewer planning, autonomous Worker implementation and verification, independent Reviewer verification, acceptance and revised plans, pause/continue/stop, reload interruption, diff preview and local branch selection. Task chat supports read-only questions, queued messages during execution and continued changes. In 0.0.6, each workspace ran one task at a time. Direct starts and restarts required a clean directory. Chat continuation retained the bound directory and uncommitted artifacts and obtained fresh evidence.
 
 Development source supports manual editor attachment in tasks and chat, and read-only native per-file diffs that return to the task's artifact confirmations. [Editor integration](./usage.md#editor-context-and-file-diffs)
+
+**Local v0.2.1.** Snapshot recovery, recursive integration recovery, editor diff consistency and execution reliability are recorded in the [version notes](./release-notes-0.2.1.md).
 
 **Local v0.2.0.** Scenes 43–46 cover custom branches and commit bases, parallel tasks, checkout conflicts and conversation turns. [Git branches and parallel tasks](./parallel-tasks-proposal.md)
 

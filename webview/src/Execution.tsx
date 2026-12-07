@@ -281,13 +281,14 @@ export function ExecutionControls({
   const awaitingRecovery =
     run && (Boolean(run.toolPause) || ['failed', 'interrupted'].includes(run.status));
   const pendingActions = useRef(new Set<string>());
-  const call = (action: Parameters<typeof execute>[0]) => {
+  const call = (action: Parameters<typeof execute>[0], success?: () => void) => {
     if (pendingActions.current.has(action.kind)) {
       return;
     }
     pendingActions.current.add(action.kind);
     setBusy(true);
     void execute(action)
+      .then(success)
       .finally(() => {
         pendingActions.current.delete(action.kind);
         setBusy(pendingActions.current.size > 0);
@@ -424,8 +425,7 @@ export function ExecutionControls({
           <button
             disabled={busy || run.status !== 'paused' || !feedback.trim()}
             onClick={() => {
-              call({ kind: 'feedback', runId: run.id, text: feedback });
-              setFeedback('');
+              call({ kind: 'feedback', runId: run.id, text: feedback }, () => setFeedback(''));
             }}
           >
             {tr('sendFeedback')}

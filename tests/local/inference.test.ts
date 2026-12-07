@@ -663,3 +663,69 @@ for (const protocol of ['chatCompletions', 'responses'] as const) {
     }
   });
 }
+
+test('mixed-case SSE accepts a final short DONE only after a completed chat turn', async (t) => {
+  let completed = true;
+  const server = await modelServer((_req, res) => {
+    res.setHeader('Content-Type', 'Text/Event-Stream; charset=UTF-8');
+    res.end(
+      'data: ' +
+        JSON.stringify({
+          choices: [
+            { index: 0, delta: { content: 'hello' }, finish_reason: completed ? 'stop' : null },
+          ],
+        }) +
+        '\n\ndata: [DONE]\n',
+    );
+  });
+  t.after(() => server.close());
+  const turn = () =>
+    new Inference().turn(
+      { protocol: 'chatCompletions', baseUrl: server.url, model: 'fixture', key: 'key' },
+      [],
+      [],
+      new AbortController().signal,
+      () => {},
+    );
+  assert.equal((await turn()).text, 'hello');
+  completed = false;
+  await assert.rejects(turn(), { code: 'inferenceEnded' });
+});
+
+test('Anthropic usage can arrive with the final delta and malformed tool JSON fails explicitly', async (t) => {
+  let json = '{"path":"a"}';
+  const server = await modelServer((_req, res) =>
+    send(res, [
+      { type: 'message_start', message: {} },
+      {
+        type: 'content_block_start',
+        index: 0,
+        content_block: { type: 'tool_use', id: 'call', name: 'read_file', input: {} },
+      },
+      {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'input_json_delta', partial_json: json },
+      },
+      { type: 'content_block_stop', index: 0 },
+      {
+        type: 'message_delta',
+        delta: { stop_reason: 'tool_use' },
+        usage: { input_tokens: 8, output_tokens: 2 },
+      },
+      { type: 'message_stop' },
+    ]),
+  );
+  t.after(() => server.close());
+  const turn = () =>
+    new Inference().turn(
+      { protocol: 'anthropic', baseUrl: server.url, model: 'fixture', key: 'key' },
+      [],
+      definitions,
+      new AbortController().signal,
+      () => {},
+    );
+  assert.deepEqual((await turn()).usage, { inputTokens: 8, outputTokens: 2 });
+  json = '{';
+  await assert.rejects(turn(), { code: 'inferenceInvalid' });
+});

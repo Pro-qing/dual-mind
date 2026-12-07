@@ -59,8 +59,16 @@ function overlap(left: WorkspaceResource, right: WorkspaceResource) {
   );
 }
 
+let selfIdentity: ProcessIdentity | undefined;
+async function identify(pid: number) {
+  if (pid !== process.pid) {
+    return processIdentity(pid);
+  }
+  return (selfIdentity ??= await processIdentity(pid));
+}
+
 async function ownerAlive(host: ProcessIdentity) {
-  const current = await processIdentity(host.pid);
+  const current = await identify(host.pid);
   return Boolean(
     current &&
     current.created === host.created &&
@@ -106,14 +114,14 @@ async function readClaims(folder: string) {
   return result;
 }
 
-async function releaseAfterCrash(claim: Claim) {
+async function releaseAfterCrash(claim: Claim, deleting = false) {
   if (!claim.runId || !claim.recoveryDirectory) {
     return true;
   }
   try {
     const recovery = await new RecoveryStore(claim.recoveryDirectory, claim.runId).load();
     return (
-      recovery?.state.summary.status !== 'paused' &&
+      (deleting || recovery?.state.summary.status !== 'paused') &&
       !recovery?.operations.some(
         (op) =>
           (op.kind === 'command' || op.kind === 'environment') &&
@@ -130,20 +138,20 @@ async function releaseAfterCrash(claim: Claim) {
 export class WorkspaceClaim {
   private readonly leaseId = randomUUID();
   private readonly files = new Map<string, Claim>();
-  private readonly inherited = new Set<string>();
+  private readonly inherited = new Map<string, Claim>();
   private readonly resources = new Map<string, WorkspaceResource>();
   constructor(
     private readonly folder: string,
     private readonly owner: Owner,
   ) {}
 
-  async extend(resources: WorkspaceResource[]) {
+  async extend(resources: WorkspaceResource[], deletingRuns?: ReadonlySet<string>) {
     const additions = resources.filter((entry) => !this.resources.has(JSON.stringify(entry)));
     if (this.files.size && !additions.length) {
       return;
     }
     await mkdir(this.folder, { recursive: true, mode: 0o700 });
-    const host = await processIdentity(process.pid);
+    const host = await identify(process.pid);
     if (!host) {
       throw new OperationError('storageFailed');
     }
@@ -151,8 +159,8 @@ export class WorkspaceClaim {
     const file = join(this.folder, `${randomUUID()}.json`);
     await this.write(file, claim);
     try {
-      const inherited = await this.check(claim);
-      inherited.forEach((path) => this.inherited.add(path));
+      const inherited = await this.check(claim, deletingRuns);
+      inherited.forEach((previous, path) => this.inherited.set(path, previous));
       this.files.set(file, claim);
       additions.forEach((resource) => this.resources.set(JSON.stringify(resource), resource));
     } catch (error) {
@@ -161,8 +169,8 @@ export class WorkspaceClaim {
     }
   }
 
-  private async check(candidate: Claim) {
-    const inherited = new Set<string>();
+  private async check(candidate: Claim, deletingRuns?: ReadonlySet<string>) {
+    const inherited = new Map<string, Claim>();
     for (const { file, claim } of await readClaims(this.folder)) {
       if (
         claim.leaseId === this.leaseId ||
@@ -176,22 +184,33 @@ export class WorkspaceClaim {
       if (!collision && claim.taskId !== candidate.taskId) {
         continue;
       }
-      if (claim.host && !(await ownerAlive(claim.host))) {
-        if (await releaseAfterCrash(claim)) {
-          await rm(file, { force: true });
-          continue;
-        }
-        if (candidate.runId && candidate.runId === claim.runId) {
-          inherited.add(file);
-          continue;
-        }
-      } else if (
-        !claim.host &&
+      const inactive = !claim.host || !(await ownerAlive(claim.host));
+      const sameTask = claim.taskId === candidate.taskId;
+      if (
+        inactive &&
         !claim.reservation &&
-        candidate.runId &&
-        candidate.runId === claim.runId
+        sameTask &&
+        claim.runId &&
+        deletingRuns?.has(claim.runId)
       ) {
-        inherited.add(file);
+        if (!(await releaseAfterCrash(claim, true))) {
+          throw new OperationError('shutdownUnconfirmed');
+        }
+        inherited.set(file, claim);
+        continue;
+      }
+      if (
+        inactive &&
+        sameTask &&
+        candidate.runId &&
+        candidate.runId === claim.runId &&
+        !claim.reservation
+      ) {
+        inherited.set(file, claim);
+        continue;
+      }
+      if (claim.host && inactive && (await releaseAfterCrash(claim))) {
+        await rm(file, { force: true });
         continue;
       }
       const label =
@@ -229,17 +248,20 @@ export class WorkspaceClaim {
   }
 
   async release(hold = false) {
-    for (const [file, claim] of this.files) {
-      if (hold) {
-        await this.write(file, { ...claim, host: undefined });
-      } else {
-        await rm(file, { force: true });
+    const files = new Map([...this.inherited, ...this.files]);
+    if (hold && this.files.size) {
+      const [file, claim] = this.files.entries().next().value!;
+      const resources = new Map<string, WorkspaceResource>();
+      for (const previous of files.values()) {
+        for (const resource of previous.resources) {
+          resources.set(JSON.stringify(resource), resource);
+        }
       }
+      await this.write(file, { ...claim, resources: [...resources.values()], host: undefined });
+      files.delete(file);
     }
-    if (!hold) {
-      for (const file of this.inherited) {
-        await rm(file, { force: true });
-      }
+    for (const file of files.keys()) {
+      await rm(file, { force: true });
     }
   }
 

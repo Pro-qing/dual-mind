@@ -195,7 +195,11 @@ export class Inference {
         error.retryAfterMs = retryAfter(response.headers.get('retry-after'));
         throw error;
       }
-      if (!response.headers.get('content-type')?.includes('text/event-stream') || !response.body) {
+      if (
+        response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() !==
+          'text/event-stream' ||
+        !response.body
+      ) {
         await response.body?.cancel();
         throw invalid();
       }
@@ -382,7 +386,7 @@ export class Inference {
         } else {
           reportProgress();
           if (event.type === 'message_start') {
-            if (!event.message || !event.message.usage) {
+            if (!event.message || typeof event.message !== 'object') {
               throw invalid();
             }
           } else if (event.type === 'content_block_start') {
@@ -472,6 +476,10 @@ export class Inference {
           accept(data);
         }
       }
+      buffer += decoder.decode();
+      if (chat && finished && !done && /^data: ?\[DONE\]\r?\n?$/.test(buffer)) {
+        accept('[DONE]');
+      }
       if (!done) {
         throw new InferenceError('inferenceEnded');
       }
@@ -513,13 +521,16 @@ export class Inference {
                 try {
                   input = JSON.parse(call.arguments || '{}');
                 } catch {
-                  input = null;
+                  throw invalid();
+                }
+                if (!input || typeof input !== 'object' || Array.isArray(input)) {
+                  throw invalid();
                 }
                 return {
                   type: 'tool_use',
                   id: call.id,
                   name: call.name,
-                  input: input && typeof input === 'object' && !Array.isArray(input) ? input : {},
+                  input,
                 };
               }),
             ],

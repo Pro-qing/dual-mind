@@ -29,7 +29,11 @@ export function connect(
 ): Bridge & { dispose(): void } {
   const pending = new Map<
     string,
-    { resolve(state: ActionReply): void; reject(error: Error): void }
+    {
+      timer: ReturnType<typeof setTimeout>;
+      resolve(state: ActionReply): void;
+      reject(error: Error): void;
+    }
   >();
   const executionListeners = new Set<(update: ExecutionUpdate) => void>();
   const executionPending = new Map<
@@ -103,10 +107,15 @@ export function connect(
       if (!request) {
         return;
       }
+      clearTimeout(request.timer);
       pending.delete(message.requestId);
       if (message.ok && message.snapshot) {
         onSnapshot(message.snapshot);
-        request.resolve({ ...message.snapshot, savedTaskId: message.savedTaskId });
+        request.resolve({
+          ...message.snapshot,
+          savedTaskId: message.savedTaskId,
+          savedEntityId: message.savedEntityId,
+        });
       } else {
         request.reject(new RequestError(message.fault || message.error || 'storageFailed'));
       }
@@ -134,7 +143,11 @@ export function connect(
     request(action: Action): Promise<ActionReply> {
       const requestId = crypto.randomUUID();
       return new Promise((resolve, reject) => {
-        pending.set(requestId, { resolve, reject });
+        const timer = setTimeout(() => {
+          pending.delete(requestId);
+          reject(new OperationError('operationTimeout'));
+        }, 45000);
+        pending.set(requestId, { resolve, reject, timer });
         api.postMessage({ type: 'request', requestId, action });
       });
     },
@@ -169,7 +182,10 @@ export function connect(
       modelPending.clear();
       modelListeners.clear();
       window.removeEventListener('message', listener);
-      pending.forEach((request) => request.reject(new OperationError('workbenchClosed')));
+      pending.forEach((request) => {
+        clearTimeout(request.timer);
+        request.reject(new OperationError('workbenchClosed'));
+      });
       pending.clear();
     },
   };

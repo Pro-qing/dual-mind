@@ -55,7 +55,9 @@ async function mount(
         const savedTaskId = await f.store.dispatch(action);
         const state = await f.store.snapshot();
         setSnapshot(state);
-        return { ...state, savedTaskId };
+        return action.kind === 'task.save'
+          ? { ...state, savedTaskId }
+          : { ...state, savedEntityId: savedTaskId };
       },
       queryModels: (id) => f.queries.query(id),
       onModelsInvalidated: f.onModelsInvalidated,
@@ -964,7 +966,7 @@ test('creating a task navigates using its saved ID without executing; a failed c
   const task = (await f.store.snapshot()).tasks[0];
   await rtl.waitFor(() => assert.deepEqual(navigation, { view: 'task', taskId: task.id }));
   assert.deepEqual(
-    operations.filter((kind) => kind !== 'git.branches'),
+    operations.filter((kind) => !['git.branches', 'conversation', 'evidence'].includes(kind)),
     ['editor.capture'],
   );
   assert.deepEqual(task.editorContext, editorContext);
@@ -1042,12 +1044,11 @@ test('operation failures and historical errors reformat when the user changes la
   });
   click('Edit task');
   await rtl.within(rtl.screen.getByRole('dialog')).findByText(/Git is unavailable/);
+  assert.equal(document.querySelector('.toast-error'), null, 'the form owns its branch error');
   click('Cancel');
   click('Settings');
   rtl.fireEvent.change(rtl.screen.getByLabelText('Language'), { target: { value: 'zh-CN' } });
-  await rtl.waitFor(() =>
-    assert.match(document.querySelector('.toast-error')?.textContent ?? '', /Git 不可用/),
-  );
+  assert.equal(document.querySelector('.toast-error'), null);
   rtl.cleanup();
   const snapshot = await f.store.snapshot();
   const run: RunSummary = {
@@ -1146,8 +1147,11 @@ test('execution bridge preserves structured errors, times out safely and rejects
   const timed = assert.rejects(bridge.execute!({ kind: 'stop', runId: 'run' }), {
     code: 'operationTimeout',
   });
+  const ordinary = assert.rejects(bridge.request({ kind: 'workspace.open' }), {
+    code: 'operationTimeout',
+  });
   context.mock.timers.tick(45000);
-  await timed;
+  await Promise.all([timed, ordinary]);
   const closed = assert.rejects(bridge.execute!({ kind: 'history', runId: 'run' }), {
     code: 'workbenchClosed',
   });
@@ -1536,6 +1540,28 @@ test('evidence stays expanded through localization and refresh; narrow drawer re
   assert.equal(document.querySelector<HTMLElement>('.evidence-panel')!.hidden, true);
   assert.equal(document.activeElement, trigger);
   Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
+});
+
+test('chat and evidence retry a transient read without a new host revision', async () => {
+  const f = fixture();
+  await f.store.dispatch({ kind: 'task.save', input: taskInput() });
+  const task = (await f.store.snapshot()).tasks[0];
+  const state = { config: { prepare: [], checks: [] }, runs: [] };
+  const attempts = { conversation: 0, evidence: 0 };
+  await mount(f, { view: 'task', taskId: task.id }, undefined, {
+    execute: async (action) => {
+      if (action.kind === 'conversation' || action.kind === 'evidence') {
+        if (++attempts[action.kind] === 1) {
+          throw new OperationError('hostUnavailable');
+        }
+      }
+      return { state, conversation: { messages: [] }, evidence: { events: [] } };
+    },
+  });
+  await rtl.waitFor(() => assert.deepEqual(attempts, { conversation: 2, evidence: 2 }));
+  await rtl.waitFor(() =>
+    assert.equal(document.querySelector('[data-error-code="hostUnavailable"]'), null),
+  );
 });
 
 test('conversation pagination preserves the reading position and new messages do not force scrolling', async () => {

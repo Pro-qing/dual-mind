@@ -425,9 +425,12 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
     if (message.type === 'execution.request') {
       if (
         typeof message.requestId !== 'string' ||
+        !message.requestId ||
         message.requestId.length > 100 ||
         !message.action ||
-        typeof message.action !== 'object'
+        typeof message.action !== 'object' ||
+        typeof (message.action as { kind?: unknown }).kind !== 'string' ||
+        !(message.action as { kind: string }).kind.trim()
       ) {
         return;
       }
@@ -472,11 +475,17 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
             action.operationId,
             action.repositoryPath,
           );
+          if (!source.active) {
+            return;
+          }
           await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(directory), {
             forceNewWindow: true,
           });
         } else if (action.kind === 'openDirectory') {
           const directory = await this.execution.directory(action.runId);
+          if (!source.active) {
+            return;
+          }
           const run = this.execution.snapshot().runs.find((item) => item.id === action.runId);
           if (run?.git?.strategy && run.git.strategy.mode !== 'managed') {
             await vscode.commands.executeCommand('workbench.files.action.focusFilesExplorer');
@@ -495,6 +504,9 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
           });
           const document = await vscode.workspace.openTextDocument(uri);
           await vscode.languages.setTextDocumentLanguage(document, 'diff');
+          if (!source.active) {
+            return;
+          }
           await vscode.window.showTextDocument(document, { preview: true });
         }
         const result = ['openDirectory', 'preview', 'git.openMerge', 'editor.diff'].includes(
@@ -505,7 +517,9 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
         if ('createdTaskId' in result && typeof result.createdTaskId === 'string') {
           this.navigationRequest = { id: randomUUID(), taskId: result.createdTaskId };
           this.changes.fire();
-          await post({ type: 'snapshot', snapshot: await this.snapshot() });
+          await post({ type: 'execution.result', requestId: message.requestId, result });
+          await this.sendSnapshot(source).catch(() => undefined);
+          return;
         }
         await post({ type: 'execution.result', requestId: message.requestId, result });
       } catch (error) {
@@ -588,7 +602,7 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
     }
     try {
       const action = parseAction(message.action);
-      let savedTaskId: string | undefined;
+      let savedId: string | undefined;
       if (
         action?.kind === 'task.delete' &&
         action.confirmed === true &&
@@ -596,7 +610,7 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
       ) {
         await this.execution.deleteTask(action.id, action.cleanup);
       } else {
-        savedTaskId = await this.store.dispatch(message.action);
+        savedId = await this.store.dispatch(message.action);
       }
       this.changes.fire();
       await post({
@@ -604,7 +618,7 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
         requestId: message.requestId,
         ok: true,
         snapshot: await this.snapshot(),
-        savedTaskId,
+        ...(action?.kind === 'task.save' ? { savedTaskId: savedId } : { savedEntityId: savedId }),
       });
     } catch (error) {
       const code: ErrorCode = error instanceof StoreError ? error.code : 'storageFailed';
@@ -631,6 +645,10 @@ export class Workbench implements vscode.Disposable, vscode.WebviewViewProvider 
     for (const finish of this.viewWaiters) {
       finish(new OperationError('workbenchClosed'));
     }
+    for (const panel of this.legacyPanels) {
+      panel.dispose();
+    }
+    this.legacyPanels.clear();
     void this.execution.shutdown();
     this.changes.dispose();
     clearTimeout(this.updateTimer);

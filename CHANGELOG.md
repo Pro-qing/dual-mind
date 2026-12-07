@@ -2,6 +2,13 @@
 
 [简体中文](./CHANGELOG.zh.md) · [Project home](./README.md)
 
+## 0.2.1 — Reliability, recovery and performance fixes (locally prepared, 2026-12-07)
+
+- Restore unstaged deletions and files that replaced nested directories from task snapshots.
+- Abort interrupted merges before target updates and keep preview directories that contain files saved during review.
+- Reject stale editor diff tokens and skip unreadable or oversized untracked files individually during review.
+- Deliver feedback on the first Worker turn after resuming. Recover interrupted workspace claims when deleting tasks and retry failed chat or evidence reads. [Version notes](./docs/en/release-notes-0.2.1.md)
+
 ## 0.2.0 — Branch selection, parallel tasks and conversation turns (locally prepared, 2026-12-03)
 
 - Continue on the current checkout with staged, unstaged and untracked work intact. Create a custom or DualMind branch from the current HEAD, a local branch or a specific commit.

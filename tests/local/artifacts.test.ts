@@ -510,3 +510,80 @@ test('restoration intent is durable before a newly created worktree can be expos
   assert.equal(await readFile(join(restored.directory, 'file.txt'), 'utf8'), 'restore this edit');
   assert.equal(reopened.artifacts.states().find((entry) => entry.taskId === next)?.pending, false);
 });
+
+test('restore preserves an unstaged tracked deletion even when it is the entire delta', async (t) => {
+  const h = await prepared(t);
+  await rm(join(h.workspace.directory, 'file.txt'));
+  const snapshot = randomUUID();
+  await h.artifacts.cleanup(h.id, snapshot, (await h.artifacts.inspect(h.id)).token);
+  assert.deepEqual(
+    (await h.artifacts.savedArtifact(snapshot)).files.map((f) => [f.path, f.kind]),
+    [['file.txt', 'missing']],
+  );
+  const restored = await h.artifacts.restore(
+    await h.task(),
+    randomUUID(),
+    snapshot,
+    'unstaged deletion',
+  );
+  assert.equal(await h.git.checked(['status', '--porcelain'], restored.directory), ' D file.txt\n');
+  await assert.rejects(readFile(join(restored.directory, 'file.txt')), { code: 'ENOENT' });
+});
+
+test('abort releases a merge interrupted before Git starts', async (t) => {
+  const h = await prepared(t);
+  await writeFile(join(h.workspace.directory, 'file.txt'), 'reviewed');
+  await h.artifacts.accept(
+    h.id,
+    randomUUID(),
+    await (await h.service.files(h.id, 'reviewer')).fingerprint(),
+  );
+  const state = await h.artifacts.commit(
+    h.id,
+    randomUUID(),
+    (await h.artifacts.inspect(h.id)).token,
+    'reviewed',
+  );
+  const operation = randomUUID();
+  const run = h.git.run.bind(h.git);
+  h.git.run = async (...args) => {
+    if (args[0][0] === 'merge') {
+      throw new Error('interrupted');
+    }
+    return run(...args);
+  };
+  await assert.rejects(h.artifacts.merge(h.id, operation, state.token, 'main'), /interrupted/);
+  h.git.run = run;
+  const result = await new TaskWorkspaces(h.ports, h.git).artifacts.mergeAction(
+    h.id,
+    operation,
+    'abort',
+  );
+  assert.equal(result.merge?.state, 'aborted');
+  assert.equal((await h.run('rev-parse', 'HEAD')).trim(), h.workspace.baseCommit);
+  assert.equal(
+    (await h.artifacts.merge(h.id, randomUUID(), result.token, 'main')).merge?.state,
+    'integrated',
+  );
+});
+
+test('legacy full-tree snapshots restore tracked deletions without a delta index', async (t) => {
+  const h = await prepared(t),
+    snapshot = randomUUID();
+  await rm(join(h.workspace.directory, 'file.txt'));
+  await h.artifacts.cleanup(h.id, snapshot, (await h.artifacts.inspect(h.id)).token);
+  const state = h.f.workspace.get<{ saved: import('../../src/shared/artifacts').SavedArtifact[] }>(
+    artifactsStorageKey,
+    { saved: [] },
+  );
+  delete state.saved[0].delta;
+  delete state.saved[0].index;
+  await h.f.workspace.update(artifactsStorageKey, state);
+  const restored = await new TaskWorkspaces(h.ports, h.git).artifacts.restore(
+    await h.task(),
+    randomUUID(),
+    snapshot,
+    'legacy',
+  );
+  assert.equal(await h.git.checked(['status', '--porcelain'], restored.directory), ' D file.txt\n');
+});

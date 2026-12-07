@@ -35,8 +35,7 @@ export async function check(
   a.summary.recovery = { ...this.recoverySummary(a.recovery), operation: 'run_command' };
   await this.boundary(a, phase);
   const cwd = options.cwd ?? '.';
-  await a.reader!.commandDirectory(cwd);
-  let before = await a.reader!.fingerprint();
+  let before = '';
   // A completed preset at this cursor is reused; an uncertain one is returned as failed evidence.
   const previous = options.presetId
     ? [...a.operations.values()].reverse().find((op) => {
@@ -68,7 +67,6 @@ export async function check(
     ...this.newOperation(a, 'command', command.name, {
       command,
       ...options,
-      before,
       round: a.summary.round,
       index: a.recovery.cursor.index,
       planVersion: a.summary.plan?.version,
@@ -103,11 +101,16 @@ export async function check(
     : 'worker';
   try {
     await this.boundary(a, phase);
-    const directory = await a.reader!.commandDirectory(cwd);
-    before = await a.reader!.fingerprint();
     const environment = await a.environment.resolve(a.summary.directory!, a.controller.signal);
     await this.boundary(a, phase);
-    await a.reader!.commandDirectory(cwd);
+    const reader = a.reader!;
+    const context = reader.commandContext
+      ? await reader.commandContext(cwd)
+      : { directory: await reader.commandDirectory(cwd), before: await reader.fingerprint() };
+    const directory = context.directory;
+    before = context.before;
+    operation.args = { ...(operation.args as object), before };
+    await this.operation(a, operation);
     const activity = this.beginActivity(a, {
       agent,
       phase,

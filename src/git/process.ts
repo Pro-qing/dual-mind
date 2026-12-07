@@ -174,7 +174,10 @@ class NulRecords {
   }
 }
 
-function recordFailure(error: unknown, diagnostic: GitDiagnostic): GitTaskError {
+function recordFailure(error: unknown, diagnostic: GitDiagnostic): OperationError {
+  if (error instanceof OperationError) {
+    return error;
+  }
   return error instanceof GitRecordError
     ? new GitTaskError(error.code, error.message, diagnostic)
     : new GitTaskError('gitFailed', 'Cannot process Git output.', diagnostic);
@@ -187,10 +190,11 @@ export class GitProcess {
       executable?: string;
       timeoutMs?: number;
       maxBytes?: number;
+      maxStreamBytes?: number;
       env?: NodeJS.ProcessEnv;
     } = {},
   ) {}
-  private get maxBytes(): number {
+  get maxBytes(): number {
     return this.options.maxBytes ?? 2 * 1024 * 1024;
   }
   async version(signal?: AbortSignal): Promise<string> {
@@ -212,9 +216,23 @@ export class GitProcess {
     signal?: AbortSignal,
     records?: NulRecords,
     long = false,
+    input?: Buffer,
   ): Promise<GitBytes> {
     const overrides: string[] = [];
-    if (cwd && args[0] !== 'config') {
+    if (
+      cwd &&
+      ![
+        'config',
+        'rev-parse',
+        'symbolic-ref',
+        'merge-base',
+        'for-each-ref',
+        'show-ref',
+        'check-ref-format',
+        'ls-tree',
+      ].includes(args[0]) &&
+      !(args[0] === 'cat-file' && ['blob', '--batch', '-e', '-t', '-s'].includes(args[1]))
+    ) {
       // Checkout, status and diff can invoke clean/smudge/process filters too.
       // Discover names without running repository code, then override every configured filter.
       const config = await this.execute(
@@ -247,7 +265,16 @@ export class GitProcess {
     }
     const command =
       args.find((item, index) => item !== '-c' && args[index - 1] !== '-c') ?? 'other';
-    return this.execute(command, [...overrides, ...args], cwd, signal, 'command', records, long);
+    return this.execute(
+      command,
+      [...overrides, ...args],
+      cwd,
+      signal,
+      'command',
+      records,
+      long,
+      input,
+    );
   }
   private execute(
     command: string,
@@ -257,6 +284,7 @@ export class GitProcess {
     phase: GitDiagnostic['gitPhase'],
     records?: NulRecords,
     long = false,
+    input?: Buffer,
   ): Promise<GitBytes> {
     checkGitCancellation(signal);
     const diagnostic: GitDiagnostic = {
@@ -317,7 +345,7 @@ export class GitProcess {
             env,
             shell: false,
             detached: process.platform !== 'win32',
-            stdio: ['ignore', 'pipe', 'pipe'],
+            stdio: ['pipe', 'pipe', 'pipe'],
           },
         );
       } catch {
@@ -325,8 +353,8 @@ export class GitProcess {
         return;
       }
       const buffers: Buffer[] = [];
-      let failure: GitTaskError | undefined;
-      const fail = (error: GitTaskError) => {
+      let failure: OperationError | undefined;
+      const fail = (error: OperationError) => {
         if (failure) {
           return;
         }
@@ -363,6 +391,16 @@ export class GitProcess {
         const limitedBytes = records
           ? diagnostic.stderrBytes
           : diagnostic.stdoutBytes + diagnostic.stderrBytes;
+        const streamLimit = this.options.maxStreamBytes ?? 256 * 1024 * 1024;
+        if (records && diagnostic.stdoutBytes > streamLimit) {
+          fail(
+            new GitTaskError('outputTooLarge', 'Git record stream exceeds its total size limit.', {
+              ...diagnostic,
+              limitBytes: streamLimit,
+            }),
+          );
+          return;
+        }
         if (limitedBytes > diagnostic.limitBytes) {
           fail(
             new GitTaskError(
@@ -387,6 +425,12 @@ export class GitProcess {
       const stderr = (data: Buffer) => collect(data, 'stderrBytes');
       const outputFailure = () =>
         fail(new GitTaskError('gitFailed', 'Cannot read Git output.', diagnostic));
+      child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'EPIPE') {
+          outputFailure();
+        }
+      });
+      child.stdin.end(input);
       child.stdout.on('data', stdout);
       child.stderr.on('data', stderr);
       child.stdout.on('error', outputFailure);
@@ -413,8 +457,13 @@ export class GitProcess {
     this.requireSuccess(result);
     return result.stdout;
   }
-  async checkedBytes(args: readonly string[], cwd: string, signal?: AbortSignal): Promise<Buffer> {
-    const result = await this.runBytes(args, cwd, signal);
+  async checkedBytes(
+    args: readonly string[],
+    cwd: string,
+    signal?: AbortSignal,
+    input?: Buffer,
+  ): Promise<Buffer> {
+    const result = await this.runBytes(args, cwd, signal, undefined, false, input);
     this.requireSuccess(result);
     return result.stdout;
   }

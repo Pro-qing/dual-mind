@@ -15,7 +15,7 @@
 **New approved revision:** [Dual-agent planning and acceptance](./execution-cycle-proposal.md), approved 2026-11-20; implemented; see [validation coverage](./execution-cycle-validation.md).
 **Approved and implemented revision:** [Task home, detail, and errors](./task-pages-proposal.md) adds scenes 8–11 for separate home/detail pages, manual start after creation, and consistent bilingual errors. Scenes 8–11 were approved on 2026-11-20 and implemented; scenes 1–7 and their historical descriptions below are preserved.
 
-**Source version 0.2.0 · Prepared locally on December 3, 2026.** [Version notes](./release-notes-0.2.0.md)
+**Source version 0.2.1 · Prepared locally on December 7, 2026.** [Version notes](./release-notes-0.2.1.md)
 
 **46 SVG/PNG pairs, including 4 v0.2.0 development scenes.** Scenes 41–42 were approved December 1, 2026 and cover editor attachments and native file diffs. Actual backgrounds follow the VS Code theme. [Editor integration scenes](../design/v0.0.9/README.md) · [Development log](./development-log.md)
 
